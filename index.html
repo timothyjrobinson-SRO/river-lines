@@ -31,6 +31,9 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 380px;min-height:0}
 #shapeView.check{background:repeating-conic-gradient(#eef0f5 0 25%,#fff 0 50%) 0 0/24px 24px}
 #shapeView.dark{background:#1d1f2b}
 #preview{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:pan-y;outline-offset:-4px}
+#under{position:absolute;inset:0;width:100%;height:100%;display:none}
+.map #under{display:block}.map #preview{opacity:.8}
+.credit{position:absolute;right:16px;bottom:22px;margin:0;padding:3px 10px;border-radius:999px;background:rgba(255,255,255,.88);font-size:12px;color:var(--mute);display:none}.map .credit{display:block}
 #preview.in{touch-action:none}#preview.drag{cursor:grabbing}
 .zoom{position:absolute;right:16px;top:16px;display:flex;align-items:center;gap:2px;padding:4px;background:#fff;border:1px solid var(--line);border-radius:999px}
 .zoom button{min-width:40px;min-height:40px;padding:0 12px;border:0;border-radius:999px;background:none;font-weight:600;cursor:pointer}
@@ -100,6 +103,7 @@ summary{min-height:44px;line-height:44px;font-weight:600;cursor:pointer}details 
  html,body{height:auto}body{display:block}
  header{padding:10px 16px 0;gap:10px;flex-wrap:wrap}h1{font-size:21px;padding-bottom:2px;width:100%}
  main{display:block}#stage{height:62vh}aside{border:0;padding:22px 18px}
+ .bgs button{padding:0 9px;font-size:12px}.credit{bottom:70px}
 }
 </style>
 </head>
@@ -119,11 +123,13 @@ summary{min-height:44px;line-height:44px;font-weight:600;cursor:pointer}details 
       <div id="results" hidden></div>
     </div>
     <div id="shapeView" class="check" hidden>
+      <canvas id="under" aria-hidden="true"></canvas>
       <canvas id="preview" tabindex="0" role="img" aria-label="Your river shape. Plus and minus keys zoom, arrow keys move, zero fits the whole shape."></canvas>
       <div class="zoom" role="group" aria-label="Zoom"><button id="zOut" aria-label="Zoom out">−</button><output id="zPct">100%</output><button id="zIn" aria-label="Zoom in">+</button><button id="zFit">Fit</button></div>
       <div class="bgs" role="group" aria-label="Preview background">
-        <button data-bg="check" aria-pressed="true">Transparent</button><button data-bg="" aria-pressed="false">White</button><button data-bg="dark" aria-pressed="false">Dark</button>
+        <button data-bg="check" aria-pressed="true">Transparent</button><button data-bg="" aria-pressed="false">White</button><button data-bg="dark" aria-pressed="false">Dark</button><button data-bg="map" aria-pressed="false">Map</button><button data-bg="map sat" aria-pressed="false">Satellite</button>
       </div>
+      <p class="credit" id="mapNote"></p>
     </div>
     <div id="busy" hidden><div class="sro-loader" role="status">
       <svg viewBox="0 0 132 44" aria-hidden="true"><path class="lw" d="M-4,12 q11,-8 22,0 t22,0 t22,0 t22,0 t22,0 t22,0 t22,0 t22,0"/><path class="lw b" d="M-4,24 q11,-8 22,0 t22,0 t22,0 t22,0 t22,0 t22,0 t22,0 t22,0"/><path class="lw c" d="M-4,36 q11,-8 22,0 t22,0 t22,0 t22,0 t22,0 t22,0 t22,0 t22,0"/></svg>
@@ -156,6 +162,7 @@ summary{min-height:44px;line-height:44px;font-weight:600;cursor:pointer}details 
         <label class="inline">Colour code <input id="hex" class="num" maxlength="7" spellcheck="false" autocomplete="off"></label></div>
       <div class="ctl"><b><label for="thick">Thickness</label><output id="oThick"></output></b><input type="range" id="thick" min="0" max="100" step="1" value="0"><small id="thickNote"></small>
         <div class="row small"><button class="btn" id="trueScale">True to scale</button><button class="btn" id="suggest">Suggested</button></div></div>
+      <label class="ctl"><b>Smoothing <output id="oSmooth"></output></b><input type="range" id="smooth" min="0" max="100" step="1" value="0"><small>Rounds off small wiggles, bays and points for a simpler shape.</small></label>
       <div class="ctl"><b><label for="rot">Rotate</label><span><input id="rotN" class="num" type="number" min="-180" max="180" aria-label="Rotation in degrees"> °</span></b>
         <input type="range" id="rot" min="-180" max="180" step="1" value="0">
         <div class="row small"><button class="btn" id="left">Left 90°</button><button class="btn" id="right">Right 90°</button><button class="btn" id="flat">Lay flat</button><button class="btn" id="upright">North up</button></div></div>
@@ -463,7 +470,7 @@ function buildShape(route, water) {
   });
   for (const b of branches) if (!b.end) { let bi = 0, bd = Infinity; walk.forEach((p, i) => { const d = Math.hypot(p[0] - b.jp[0], p[1] - b.jp[1]); if (d < bd) { bd = d; bi = i; } }); b.gap = 2.2 * half(bi, 3000); b.pts = b.pts.filter(inWater); }
   const reach0 = Math.min(3000, Math.max(200, route.len * .06, med * 3));
-  return { name: route.name, len: route.len, line, walk, dry, polys, branches, med, reach0, mappedShare: wet.filter(Boolean).length / wet.length, pathLine: (() => { const P = new Path2D(); walk.forEach((p, i) => i ? P.lineTo(...p) : P.moveTo(...p)); return P; })(), pathDry: (() => { const P = new Path2D(); for (const r of dry) r.forEach((p, i) => i ? P.lineTo(...p) : P.moveTo(...p)); return P; })() };
+  return { k, o, name: route.name, len: route.len, line, walk, dry, polys, branches, med, reach0, mappedShare: wet.filter(Boolean).length / wet.length, pathLine: (() => { const P = new Path2D(); walk.forEach((p, i) => i ? P.lineTo(...p) : P.moveTo(...p)); return P; })(), pathDry: (() => { const P = new Path2D(); for (const r of dry) r.forEach((p, i) => i ? P.lineTo(...p) : P.moveTo(...p)); return P; })() };
 }
 // Decide which water belongs to this section: nearer to the route than to any side river or to the river beyond the ends.
 function trim(S, reach) {
@@ -510,7 +517,7 @@ function trim(S, reach) {
   S.size = Math.max(...S.hull.reduce((a, p) => [Math.max(a[0], p[0]), Math.min(a[1], p[0]), Math.max(a[2], p[1]), Math.min(a[3], p[1])], [-Infinity, Infinity, -Infinity, Infinity]).reduce((a, v, i, r) => i % 2 ? [...a, r[i - 1] - v] : a, []));
 }
 const factor = () => Math.round(Math.pow(30, $('thick').value / 100) * 10) / 10; // 1 to 30 times the real width
-const opt = () => ({ colour, k: factor(), even: +$('even').value / 1000, min: +$('min').value / 2000, nom: +$('nom').value, rot: +$('rot').value * rad });
+const opt = () => ({ colour, k: factor(), even: +$('even').value / 1000, smooth: .03 * Math.pow($('smooth').value / 100, 1.6), min: +$('min').value / 2000, nom: +$('nom').value, rot: +$('rot').value * rad });
 // A canvas that just fits the rotated shape, drawing in metres. pts are [x, y, room needed around it]. toM turns a pixel back into metres.
 function fit(pts, longest, rot, pad, room = () => 0) {
   const co = Math.cos(rot), si = Math.sin(rot), b = [Infinity, Infinity, -Infinity, -Infinity];
@@ -519,7 +526,7 @@ function fit(pts, longest, rot, pad, room = () => 0) {
   const s = v ? Math.min(v.w / bw, v.h / bh) * v.z : longest / Math.max(bw, bh), c = v ? newCanvas(v.cw, v.ch) : newCanvas(Math.max(1, Math.round(bw * s)), Math.max(1, Math.round(bh * s))), g = c.getContext('2d');
   const ox = v ? v.cx - bw * s / 2 : 0, oy = v ? v.cy - bh * s / 2 : 0;
   if (!g) throw new Error('size');
-  g.setTransform(s * co, s * si, -s * si, s * co, (pad - b[0]) * s + ox, (pad - b[1]) * s + oy); g.lineJoin = g.lineCap = 'round';
+  g.setTransform(s * co, s * si, -s * si, s * co, (pad - b[0]) * s + ox, (pad - b[1]) * s + oy); if (v) v.at = g.getTransform(); g.lineJoin = g.lineCap = 'round';
   return { c, g, s, toM: p => { const x = p[0] / s - pad + b[0], y = p[1] / s - pad + b[1]; return [x * co + y * si, y * co - x * si]; } };
 }
 const basePad = (S, O) => Math.max(O.min * S.size, S.dry.length ? O.nom : 0) / 2 + S.size * .008;
@@ -545,9 +552,8 @@ const trace = c => { const { A, w, h } = alphaOf(c); return contour(A, w, h, 127
 function measure(S, O) {
   const f = drawTrue(S, 4000, { ...O, rot: 0, min: .0004 }), { A, w, h } = alphaOf(f.c), cap = 25 * S.med * f.s, reach = 2 * cap + 1, at = p => f.toM([p[0] - .5, p[1] - .5]);
   const cover = (x, y) => { const i = x | 0, j = y | 0; if (i < 0 || j < 0 || i >= w - 1 || j >= h - 1) return 0; const u = x - i, v = y - j, k = j * w + i; return (A[k] * (1 - u) + A[k + 1] * u) * (1 - v) + (A[k + w] * (1 - u) + A[k + w + 1] * u) * v; };
-  const rays = [-.7, -.35, 0, .35, .7].map(t => [Math.cos(t), Math.sin(t)]), groups = new Map();
-  const lakes = S.polys.filter(g => g.on && g.lake).map(g => ({ g, h: [], path: new Path2D() })), hit = newCanvas(1, 1).getContext('2d');
-  S.outline = new Path2D(); S.edge = [];
+  const rays = [-.7, -.35, 0, .35, .7].map(t => [Math.cos(t), Math.sin(t)]), banks = [];
+  const lakes = S.polys.filter(g => g.on && g.lake).map(g => ({ g, h: [] })), hit = newCanvas(1, 1).getContext('2d');
   for (const loop of contour(A, w, h, 127.5)) {
     const n = loop.length; if (n < 6) continue;
     const half = new Float64Array(n), lake = new Int16Array(n);
@@ -577,29 +583,54 @@ function measure(S, O) {
     const r = Math.min((n - 1) >> 1, Math.max(14, Math.round(S.med * f.s * 3))), out = new Float64Array(n), river = i => lake[i] < 0 ? 1 : 0; let sum = 0, wet = 0;
     for (let j = -r; j <= r; j++) { sum += half[(j + n) % n]; wet += river((j + n) % n); }
     for (let i = 0; i < n; i++) { out[i] = Math.exp(sum / (2 * r + 1)) * Math.max(.02, wet / (2 * r + 1)); wet += river((i + r + 1) % n) - river((i - r + n) % n); sum += half[(i + r + 1) % n] - half[(i - r + n) % n]; }
-    const m = loop.map(at); m.forEach((p, i) => i ? S.outline.lineTo(...p) : S.outline.moveTo(...p)); S.outline.closePath();
+    banks.push({ m: loop.map(at), half: out.map(v => v / f.s), lake });
+  }
+  S.banks = banks; S.bankStep = 1 / f.s; S.lakeHalf = lakes.map(l => l.h.sort((a, b) => a - b)[Math.floor(l.h.length * .98)] || 0); S.pathKey = null;
+}
+// Soften a line of points: three running averages, which together act like a Gaussian.
+function soften(p, r, closed) {
+  const n = p.length; r = Math.min(Math.round(r), (n - 1) >> 1); if (r < 1) return p;
+  for (let pass = 0; pass < 3; pass++) {
+    const q = new Array(n), id = i => closed ? (i + n) % n : Math.max(0, Math.min(n - 1, i)); let x = 0, y = 0;
+    for (let j = -r; j <= r; j++) { x += p[id(j)][0]; y += p[id(j)][1]; }
+    for (let i = 0; i < n; i++) { q[i] = [x / (2 * r + 1), y / (2 * r + 1)]; const a = p[id(i + r + 1)], b = p[id(i - r)]; x += a[0] - b[0]; y += a[1] - b[1]; }
+    p = q;
+  }
+  return p;
+}
+function buildPaths(S, smooth) {
+  const sigma = smooth * S.size, groups = new Map(), lakePaths = S.lakeHalf.map(() => new Path2D());
+  const longest = Math.max(...S.banks.map(b => b.m.length));
+  S.outline = new Path2D(); S.edge = [];
+  for (const { m: raw, half, lake } of S.banks) {
+    if (raw.length < longest && raw.length * S.bankStep < 8 * sigma) continue; // specks and islets smaller than the smoothing
+    const m = soften(raw, sigma / S.bankStep, true), n = m.length;
+    m.forEach((p, i) => i ? S.outline.lineTo(...p) : S.outline.moveTo(...p)); S.outline.closePath();
     let was = null, P, from = -1;
-    for (let i = 0; i <= n; i++) { const k = lake[i % n]; if (k >= 0) from === k ? lakes[k].path.lineTo(...m[i % n]) : lakes[k].path.moveTo(...m[i % n]); from = k; }
     for (let i = 0; i <= n; i++) {
-      const p = m[i % n], g = Math.round(Math.log(out[i % n] / f.s) / .03);
-      if (i % 4 === 0) S.edge.push([p[0], p[1], out[i % n] / f.s, lake[i % n]]);
+      const p = m[i % n], k = lake[i % n], g = Math.round(Math.log(half[i % n]) / .03);
+      if (k >= 0) from === k ? lakePaths[k].lineTo(...p) : lakePaths[k].moveTo(...p); from = k;
+      if (i % 4 === 0) S.edge.push([p[0], p[1], half[i % n], k]);
       if (g !== was) { if (P) P.lineTo(...p); P = groups.get(g) || groups.set(g, new Path2D()).get(g); P.moveTo(...p); was = g; } else P.lineTo(...p);
     }
   }
-  S.lakeEdges = lakes.map(l => ({ path: l.path, half: l.h.sort((a, b) => a - b)[Math.floor(l.h.length * .98)] || 0 }));
+  S.lakeEdges = lakePaths.map((path, i) => ({ path, half: S.lakeHalf[i] }));
   S.groups = [...groups].map(([g, path]) => [Math.exp(g * .03), path]);
+  const gap = S.len / S.walk.length, cut = Math.min(S.walk.length >> 2, Math.round(1.5 * sigma / gap)), line = soften(S.walk, sigma / gap, false).slice(cut, S.walk.length - cut);
+  S.softLine = new Path2D(); line.forEach((p, i) => i ? S.softLine.lineTo(...p) : S.softLine.moveTo(...p));
 }
 function draw(S, longest, O) {
-  if (O.k === 1 && !O.even) return drawTrue(S, longest, O).c;
+  if (O.k === 1 && !O.even && !O.smooth) return drawTrue(S, longest, O).c;
   if (S.outKey !== O.nom) { measure(S, O); S.outKey = O.nom; }
+  if (S.pathKey !== O.smooth) { buildPaths(S, O.smooth); S.pathKey = O.smooth; }
   const boost = h => (O.k - 1) * h * Math.exp(-h / (6 * S.med)); // fades out on open water, so lakes keep their real shoreline
   // a lake is only widened if the boosted river would otherwise swallow it
   const swell = l => l ? Math.min((O.k - 1) * l.half, Math.max(0, O.k * S.med * 1.15 - l.half)) : 0;
   const even = O.even * S.size, min = O.min * S.size, { c, g } = fit(S.edge, longest, O.rot, S.size * .008 + min / 2, p => Math.max(boost(p[2]), swell(S.lakeEdges[p[3]])) + even / 2);
-  g.fillStyle = g.strokeStyle = O.colour; g.fill(S.outline, 'evenodd');
-  for (const [half, path] of S.groups) { g.lineWidth = 2 * boost(half) + even; g.stroke(path); }
+  g.fillStyle = g.strokeStyle = O.colour; g.fill(S.outline); // islands run the other way round, so they stay open
+  for (const [half, path] of S.groups) { const w = 2 * boost(half) + even; if (w > 0) { g.lineWidth = w; g.stroke(path); } }
   for (const l of S.lakeEdges) { const d = swell(l); if (d) { g.lineWidth = 2 * d + even; g.stroke(l.path); } }
-  if (min) { g.lineWidth = min; g.stroke(S.pathLine); }
+  if (min) { g.lineWidth = min; g.stroke(S.softLine); }
   return c;
 }
 const suggested = S => Math.max(1, Math.min(30, .007 * S.size / (2 * S.med))); // under 1% of the picture for a typical stretch
@@ -717,13 +748,33 @@ function paint() {
   frame = 0; const p = $('preview'), W = p.clientWidth, H = p.clientHeight; if (!shape || !W || !H) return;
   const d = Math.min(2, devicePixelRatio || 1), cw = Math.round(W * d), ch = Math.round(H * d);
   // redrawn from the shape itself at every zoom, so it stays sharp
-  const c = draw(shape, { z: zoom.z, w: cw - 48 * d, h: ch - 136 * d, cw, ch, cx: cw / 2 + zoom.x * d, cy: ch / 2 + zoom.y * d }, opt());
+  const v = { z: zoom.z, w: cw - 48 * d, h: ch - 136 * d, cw, ch, cx: cw / 2 + zoom.x * d, cy: ch / 2 + zoom.y * d }, c = draw(shape, v, opt());
+  lastView = v; paintMap();
   if (p.width !== cw || p.height !== ch) { p.width = cw; p.height = ch; }
   const g = p.getContext('2d'); g.clearRect(0, 0, cw, ch); g.drawImage(c, 0, 0);
   $('zPct').value = Math.round(zoom.z * 100) + '%'; $('zOut').disabled = zoom.z <= 1; $('zIn').disabled = zoom.z >= MAXZ; $('zFit').disabled = zoom.z === 1 && !zoom.x && !zoom.y;
   p.classList.toggle('in', zoom.z > 1);
 }
 const repaint = () => { frame ||= requestAnimationFrame(paint); };
+// The map behind the preview. It lives on its own canvas and never goes into a download.
+let lastView = null, mapFrame = 0; const tiles = new Map();
+function tile(kind, z, x, y) {
+  const n = 2 ** z, url = `${esri}${kind}/MapServer/tile/${z}/${y}/${((x % n) + n) % n}`; let t = tiles.get(url);
+  if (!t) { t = new Image(); t.onload = () => { mapFrame ||= requestAnimationFrame(paintMap); }; t.src = url; if (tiles.size > 500) tiles.delete(tiles.keys().next().value); } else tiles.delete(url);
+  tiles.set(url, t); return t.complete && t.naturalWidth ? t : null;
+}
+function paintMap() {
+  mapFrame = 0; const cls = $('shapeView').classList; if (!shape || !lastView || !cls.contains('map')) return;
+  const { cw, ch, at: M } = lastView, u = $('under'); if (u.width !== cw || u.height !== ch) { u.width = cw; u.height = ch; }
+  const g = u.getContext('2d'), sat = cls.contains('sat'), kind = sat ? 'World_Imagery' : 'World_Topo_Map', world = 2 * Math.PI * shape.k, I = M.inverse();
+  g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#e9ebf0'; g.fillRect(0, 0, cw, ch); g.setTransform(M);
+  const px = Math.hypot(M.a, M.b), c = [[0, 0], [cw, 0], [0, ch], [cw, ch]].map(([x, y]) => { const q = I.transformPoint({ x, y }); return [(q.x + shape.o[0]) / world + .5, (q.y + shape.o[1]) / world + .5]; });
+  const lo = i => Math.min(...c.map(q => q[i])), hi = i => Math.max(...c.map(q => q[i])), best = Math.max(2, Math.min(sat ? 17 : 16, Math.round(Math.log2(px * world / 256 / Math.min(2, devicePixelRatio || 1)) + .2)));
+  for (const z of [Math.max(1, best - 3), best]) { // a coarse layer first, so there is something to see while the sharp one loads
+    const n = 2 ** z, size = world / n, over = .6 / px;
+    for (let y = Math.max(0, Math.floor(lo(1) * n)); y <= Math.min(n - 1, Math.floor(hi(1) * n)); y++) for (let x = Math.floor(lo(0) * n); x <= Math.floor(hi(0) * n); x++) { const t = tile(kind, z, x, y); if (t) g.drawImage(t, (x / n - .5) * world - shape.o[0], (y / n - .5) * world - shape.o[1], size + over, size + over); }
+  }
+}
 function moveTo(z, x, y) {
   const p = $('preview'); zoom.z = Math.max(1, Math.min(MAXZ, z));
   const mx = p.clientWidth / 2 * (zoom.z - 1), my = p.clientHeight / 2 * (zoom.z - 1); // keep the shape in reach
@@ -757,7 +808,7 @@ function zoomBy(k, px = 0, py = 0) { const z = Math.max(1, Math.min(MAXZ, zoom.z
 function refresh() {
   if (!shape) return; const S = shape, O = opt(), inches = $('size').value / 300, mm = w => w / S.size * inches * 25.4, f = v => v < 1 ? v.toFixed(2) + ' mm' : v.toFixed(1) + ' mm';
   paint();
-  $('oThick').value = O.k === 1 ? 'true width' : O.k + '× real width'; $('oEven').value = O.even ? '+' + f(mm(O.even * S.size)) : 'none'; $('oMin').value = O.min ? f(mm(O.min * S.size)) : 'off'; $('oNom').value = O.nom + ' m'; $('oReach').value = km(reachM()); if (document.activeElement !== $('rotN')) $('rotN').value = $('rot').value; if (document.activeElement !== $('hex')) $('hex').value = colour.toUpperCase();
+  $('oThick').value = O.k === 1 ? 'true width' : O.k + '× real width'; $('oSmooth').value = O.smooth ? $('smooth').value + '%' : 'off'; $('oEven').value = O.even ? '+' + f(mm(O.even * S.size)) : 'none'; $('oMin').value = O.min ? f(mm(O.min * S.size)) : 'off'; $('oNom').value = O.nom + ' m'; $('oReach').value = km(reachM()); if (document.activeElement !== $('rotN')) $('rotN').value = $('rot').value; if (document.activeElement !== $('hex')) $('hex').value = colour.toUpperCase();
   const t = mm(S.med * 2);
   $('thickNote').textContent = `Narrows stay narrow and wide stretches stay wide. Larger lakes keep their real outline. True to scale, a typical stretch would print ${f(t)} wide.`;
 }
@@ -777,7 +828,7 @@ $('make').onclick = async () => {
   } catch (e) { console.error(e); say(e.message, true); }
   if (me === job) busy('');
 };
-for (const id of ['thick', 'even', 'min', 'nom', 'rot', 'size']) $(id).oninput = later;
+for (const id of ['thick', 'smooth', 'even', 'min', 'nom', 'rot', 'size']) $(id).oninput = later;
 function retrim() { trim(shape, reachM()); facts('shapeFacts', [['Length', km(shape.len)], ['Average width with lakes', shape.width ? km(shape.width) : 'Not enough mapped']]); refresh(); }
 $('reach').oninput = () => { $('oReach').value = km(reachM()); clearTimeout(timer); timer = setTimeout(retrim, 200); };
 $('side').onchange = $('lakes').onchange = retrim;
@@ -796,8 +847,11 @@ function paintSwatches() {
   $('sw').replaceChildren(...swatches.map(([c, n]) => { const b = document.createElement('button'); b.style.background = c; b.title = n; b.setAttribute('aria-label', n); b.setAttribute('aria-pressed', c === colour); b.onclick = () => setColour(c); return b; }));
   const l = document.createElement('label'), i = document.createElement('input'); i.type = 'color'; i.value = colour; i.setAttribute('aria-label', 'Any colour'); l.title = 'Any colour'; l.setAttribute('aria-pressed', !swatches.some(s => s[0] === colour)); i.oninput = () => { colour = i.value; later(); }; i.onchange = () => setColour(i.value); l.append(i); $('sw').append(l);
 }
-function setColour(c) { colour = c; store.set('colour', c); paintSwatches(); later(); if (c === '#FFFFFF' && !$('shapeView').classList.contains('dark')) background('dark'); }
-function background(b) { $('shapeView').className = b; document.querySelectorAll('.bgs button').forEach(x => x.setAttribute('aria-pressed', x.dataset.bg === b)); }
+function setColour(c) { colour = c; store.set('colour', c); paintSwatches(); later(); if (c === '#FFFFFF' && !/dark|map/.test($('shapeView').className)) background('dark'); }
+function background(b) {
+  $('shapeView').className = b; document.querySelectorAll('.bgs button').forEach(x => x.setAttribute('aria-pressed', x.dataset.bg === b));
+  $('mapNote').textContent = 'Preview only. ' + (b === 'map sat' ? 'Imagery © Esri, Maxar' : 'Map © Esri and contributors'); paintMap();
+}
 document.querySelectorAll('.bgs button').forEach(b => b.onclick = () => background(b.dataset.bg));
 async function download(kind) {
   say(''); await busy(kind === 'png' ? 'Drawing your PNG' : 'Drawing your SVG');
