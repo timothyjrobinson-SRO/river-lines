@@ -6,6 +6,9 @@
 <!-- The free map servers need to know which site is asking -->
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>River Lines</title>
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="192x192" href="logo.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link href="https://fonts.googleapis.com/css2?family=Lexend:wght@500;600;700&family=Open+Sans:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
@@ -17,7 +20,7 @@ body{margin:0;background:#fff;color:var(--ink);font:15px/1.5 'Open Sans',sans-se
 button,input,select{font:inherit;color:inherit}
 :focus-visible{outline:2px solid var(--pink);outline-offset:2px}
 header{display:flex;align-items:flex-end;gap:28px;padding:12px 24px 0;background:linear-gradient(to top,var(--pink) 2px,transparent 2px)}
-h1{margin:0;padding-bottom:12px;font:700 24px/1.15 Lexend,sans-serif;white-space:nowrap}
+h1{display:flex;align-items:center;gap:12px;margin:0;padding-bottom:10px;font:700 24px/1.15 Lexend,sans-serif;white-space:nowrap}
 h2{margin:0 0 6px;font:600 17px/1.3 Lexend,sans-serif}
 .sectabs{display:flex}
 .sectabs button{min-height:44px;margin:0 2px;padding:0 18px;border:2px solid transparent;border-bottom:0;border-radius:12px 12px 0 0;background:transparent;color:var(--mute);font-weight:600;font-size:14px;cursor:pointer;white-space:nowrap}
@@ -69,6 +72,7 @@ aside p{margin:0;color:var(--mute)}
 .dot.b{background:var(--navy)}.dot.v{background:#fff;color:var(--pink);box-shadow:inset 0 0 0 2px var(--pink)}
 .todo .dot{background:#c9cdd9}
 .x{border:0;background:none;color:var(--mute);min-width:44px;min-height:44px;cursor:pointer;font-size:14px;text-decoration:underline;text-underline-offset:2px}
+.head{display:flex;align-items:center;justify-content:space-between}.head h2{margin:0}.x:hover:not(:disabled){color:var(--pinkd)}.x:disabled{opacity:.45;cursor:default}
 .row{display:flex;gap:10px;flex-wrap:wrap}
 .btn{min-height:46px;padding:0 22px;border-radius:999px;border:1px solid var(--line);background:#fff;font-weight:600;cursor:pointer}
 .btn:hover:not(:disabled){border-color:var(--pink);color:var(--pinkd)}
@@ -109,7 +113,7 @@ summary{min-height:44px;line-height:44px;font-weight:600;cursor:pointer}details 
 </head>
 <body>
 <header>
-  <h1>River Lines</h1>
+  <h1><img src="logo.png" alt="" width="40" height="40">River Lines</h1>
   <div class="sectabs" role="tablist">
     <button id="tabMap" class="active" role="tab" aria-selected="true">Map</button>
     <button id="tabShape" role="tab" aria-selected="false" disabled>River shape</button>
@@ -150,14 +154,14 @@ summary{min-height:44px;line-height:44px;font-weight:600;cursor:pointer}details 
       </div>
       <div>
         <button id="via" class="btn" aria-pressed="false" disabled>Add a point in between</button>
-        <p class="note" style="margin-top:8px">Use this if the pink line takes the wrong channel. You can also drag any point.</p>
+        <p class="note" style="margin-top:8px">Use this if the pink line takes the wrong channel. You can also drag any point, or right-click it to remove it.</p>
       </div>
       <label class="chk"><input type="checkbox" id="streams"> Include creeks and streams</label>
     </div>
     <div id="pShape" class="panel" hidden>
       <div><h2 id="name"></h2><p id="mapped"></p></div>
       <dl id="shapeFacts" class="facts"></dl>
-      <h2 style="margin:0">Edit the line</h2>
+      <div class="head"><h2>Edit the line</h2><button class="x" id="reset" title="Put colour, thickness, smoothing, rotation and fine-tuning back to how they started">Reset all</button></div>
       <div><b>Colour</b><div class="sw" id="sw"></div>
         <label class="inline">Colour code <input id="hex" class="num" maxlength="7" spellcheck="false" autocomplete="off"></label></div>
       <div class="ctl"><b><label for="thick">Thickness</label><output id="oThick"></output></b><input type="range" id="thick" min="0" max="100" step="1" value="0"><small id="thickNote"></small>
@@ -680,10 +684,13 @@ const under = L.polyline([], { color: '#fff', weight: 9, opacity: .9, interactiv
 const picks = () => [start, ...vias, end].filter(Boolean);
 function addPin(ll, kind) {
   const m = L.marker(ll, { draggable: true, icon: L.divIcon({ className: 'pin ' + ({ B: 'b', v: 'v' }[kind] || ''), html: kind === 'v' ? '' : kind, iconSize: kind === 'v' ? [22, 22] : [32, 32] }), title: { A: 'Start', B: 'End', v: 'In-between point' }[kind] }).addTo(map);
-  m.on('dragend', update); return m;
+  m.on('dragend', update);
+  m.on('contextmenu', e => { L.DomEvent.stop(e); removePin(m); });
+  return m;
 }
+function removePin(m) { map.removeLayer(m); if (m === start) start = null; else if (m === end) end = null; else vias = vias.filter(v => v !== m); update(); }
 function panel() {
-  const li = (cls, letter, text, m, todo) => { const e = document.createElement('li'); if (todo) e.className = 'todo'; e.innerHTML = `<i class="dot ${cls}" style="font-style:normal">${letter}</i><span></span>`; e.children[1].textContent = text; if (m) { const b = document.createElement('button'); b.className = 'x'; b.textContent = 'Remove'; b.setAttribute('aria-label', 'Remove ' + text); b.onclick = () => { map.removeLayer(m); if (m === start) start = null; else if (m === end) end = null; else vias = vias.filter(v => v !== m); update(); }; e.append(b); } return e; };
+  const li = (cls, letter, text, m, todo) => { const e = document.createElement('li'); if (todo) e.className = 'todo'; e.innerHTML = `<i class="dot ${cls}" style="font-style:normal">${letter}</i><span></span>`; e.children[1].textContent = text; if (m) { const b = document.createElement('button'); b.className = 'x'; b.textContent = 'Remove'; b.setAttribute('aria-label', 'Remove ' + text); b.onclick = () => removePin(m); e.append(b); } return e; };
   $('pts').replaceChildren(li('', 'A', start ? 'Start' : 'Start not set', start, !start), ...vias.map(v => li('v', '', 'In-between point', v)), li('b', 'B', end ? 'End' : 'End not set', end, !end));
   $('hint').textContent = adding ? 'Click the map where the river should pass through.' : !start ? 'Find your river, zoom in, then click the river where the shape should start.' : !end ? 'Now click the river where the shape should end.' : route ? 'The pink line is the section you\'ll get.' : 'Finding the river between your points.';
   $('make').disabled = !route; $('via').disabled = !(start && end); $('clear').disabled = !picks().length; $('via').setAttribute('aria-pressed', adding);
@@ -808,6 +815,7 @@ function zoomBy(k, px = 0, py = 0) { const z = Math.max(1, Math.min(MAXZ, zoom.z
 function refresh() {
   if (!shape) return; const S = shape, O = opt(), inches = $('size').value / 300, mm = w => w / S.size * inches * 25.4, f = v => v < 1 ? v.toFixed(2) + ' mm' : v.toFixed(1) + ' mm';
   paint();
+  $('reset').disabled = !edited();
   $('oThick').value = O.k === 1 ? 'true width' : O.k + '× real width'; $('oSmooth').value = O.smooth ? $('smooth').value + '%' : 'off'; $('oEven').value = O.even ? '+' + f(mm(O.even * S.size)) : 'none'; $('oMin').value = O.min ? f(mm(O.min * S.size)) : 'off'; $('oNom').value = O.nom + ' m'; $('oReach').value = km(reachM()); if (document.activeElement !== $('rotN')) $('rotN').value = $('rot').value; if (document.activeElement !== $('hex')) $('hex').value = colour.toUpperCase();
   const t = mm(S.med * 2);
   $('thickNote').textContent = `Narrows stay narrow and wide stretches stay wide. Larger lakes keep their real outline. True to scale, a typical stretch would print ${f(t)} wide.`;
@@ -818,7 +826,7 @@ $('make').onclick = async () => {
   try {
     const r = route, water = await loadWater(r); if (me !== job) return;
     await busy('Tracing the shape');
-    const S = buildShape(r, water); $('reach').value = Math.round(100 * Math.log(S.reach0 / 50) / Math.log(200)); $('rot').value = 0; trim(S, reachM()); setFactor(suggested(S)); shape = S; zoom.z = 1; zoom.x = zoom.y = 0;
+    const S = buildShape(r, water); $('reach').value = Math.round(100 * Math.log(S.reach0 / 50) / Math.log(200)); $('rot').value = 0; trim(S, reachM()); setFactor(suggested(S)); S.thick0 = $('thick').value; shape = S; zoom.z = 1; zoom.x = zoom.y = 0;
     $('name').textContent = S.name; const pc = Math.round(S.mappedShare * 100);
     $('mapped').textContent = pc >= 99 ? 'Both banks are mapped the whole way, so the shape is real.' : pc < 2 ? 'The banks aren\'t mapped here, only the river\'s course. The width is an estimate you can set below.' : `Real banks for ${pc}% of this section. The rest follows the river's course at an estimated width.`;
     $('nomWrap').hidden = pc >= 99;
@@ -829,9 +837,18 @@ $('make').onclick = async () => {
   if (me === job) busy('');
 };
 for (const id of ['thick', 'smooth', 'even', 'min', 'nom', 'rot', 'size']) $(id).oninput = later;
-function retrim() { trim(shape, reachM()); facts('shapeFacts', [['Length', km(shape.len)], ['Average width with lakes', shape.width ? km(shape.width) : 'Not enough mapped']]); refresh(); }
+function retrim() { trim(shape, reachM()); retrimmed(); }
+function retrimmed() { facts('shapeFacts', [['Length', km(shape.len)], ['Average width with lakes', shape.width ? km(shape.width) : 'Not enough mapped']]); refresh(); }
 $('reach').oninput = () => { $('oReach').value = km(reachM()); clearTimeout(timer); timer = setTimeout(retrim, 200); };
 $('side').onchange = $('lakes').onchange = retrim;
+const START = { smooth: '0', rot: '0', even: '0', min: '2', nom: '15' }, PINK = '#EA2088', startReach = () => String(Math.round(100 * Math.log(shape.reach0 / 50) / Math.log(200)));
+const edited = () => colour !== PINK || $('thick').value !== shape.thick0 || $('reach').value !== startReach() || !$('side').checked || !$('lakes').checked || Object.keys(START).some(k => $(k).value !== START[k]);
+$('reset').onclick = () => {
+  for (const k in START) $(k).value = START[k];
+  $('reach').value = startReach(); $('side').checked = $('lakes').checked = true;
+  $('rotN').value = 0; $('hex').value = PINK; setColour(PINK);
+  clearTimeout(timer); trim(shape, reachM()); $('thick').value = shape.thick0; retrimmed();
+};
 const turn = d => { d = Math.round(d); $('rot').value = ((d + 180) % 360 + 360) % 360 - 180; $('rotN').value = $('rot').value; later(); };
 $('left').onclick = () => turn(+$('rot').value - 90); $('right').onclick = () => turn(+$('rot').value + 90);
 $('rotN').oninput = () => { const v = parseFloat($('rotN').value); if (isFinite(v)) { $('rot').value = ((v + 180) % 360 + 360) % 360 - 180; later(); } };
