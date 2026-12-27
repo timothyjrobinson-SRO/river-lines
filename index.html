@@ -486,7 +486,8 @@ function buildShape(route, water) {
     for (const s of [1, -1]) { let d = 0; const inc = Math.max(3, cap / 300); while (d < cap && inWater([walk[i][0] + nx * s * d, walk[i][1] + ny * s * d])) d += inc; best = Math.max(best, d); }
     return best;
   };
-  const probes = []; for (let i = 0; i < 40; i++) { const j = Math.floor((i + .5) / 40 * walk.length); if (wet[j]) probes.push(half(j, 3000)); }
+  const probes = [], still = []; for (let i = 0; i < 40; i++) { const j = Math.floor((i + .5) / 40 * walk.length); if (wet[j]) (polys.some(g => g.lake && inPoly(g, walk[j])) ? still : probes).push(half(j, 3000)); }
+  if (probes.length < 5) probes.push(...still);
   probes.sort((a, b) => a - b);
   const med = probes[probes.length >> 1] || 10;
   // unmapped stretches
@@ -504,9 +505,49 @@ function buildShape(route, water) {
     for (const n of nodes) { const p = xy(G.pos.get(n)); for (const [m] of G.adj.get(n)) if (joins[c].has(m) || (set.has(m) && String(m) > String(n))) { const q = xy(G.pos.get(m)), N = Math.max(1, Math.min(400, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / Math.max(5, route.len / 4000)))); for (let t = 0; t <= N; t++) pts.push([p[0] + (q[0] - p[0]) * t / N, p[1] + (q[1] - p[1]) * t / N]); } }
     if (pts.length) branches.push({ end, side, jp, pts });
   });
+  // side channels as lines, from one junction to the next
+  const sides = [];
+  list.forEach((nodes, c) => {
+    if (joins[c].size < 2) return;
+    const set = new Set([...nodes, ...joins[c]]), nb = n => [...new Set((G.adj.get(n) || []).map(e => e[0]))].filter(m => set.has(m) && !(on.has(n) && on.has(m))), stop = n => on.has(n) || nb(n).length !== 2, used = new Set();
+    for (const a of set) if (stop(a)) for (const b of nb(a)) {
+      if (used.has(a + '>' + b)) continue;
+      const chain = [a, b]; while (!stop(chain.at(-1))) { const x = chain.at(-1), n = nb(x).find(m => m !== chain.at(-2)); if (n === undefined) break; chain.push(n); }
+      used.add(a + '>' + b); used.add(chain.at(-1) + '>' + chain.at(-2));
+      if (on.has(chain.at(-1)) || nb(chain.at(-1)).length > 1) sides.push(chain.map(n => xy(G.pos.get(n))));
+    }
+  });
+  // where an end sits on a lake, the rest of the river's course to the far end of that lake
+  const lakesWhole = polys.filter(q => q.whole);
+  const reachOut = e => {
+    // follow every line leading away from the pin, stepping over short gaps, to the farthest point still on that lake
+    const near = xy(G.pos.get(e)), D = new Map([[e, [0, 0]]]), prev = new Map(), todo = [e]; let far = e, best = 0, g = null;
+    if (!lakesWhole.some(q => near[0] > q.b[0] - 800 && near[0] < q.b[2] + 800 && near[1] > q.b[1] - 800 && near[1] < q.b[3] + 800)) return null;
+    while (todo.length) {
+      const n = todo.shift(), p = xy(G.pos.get(n)), [dist0, dry0] = D.get(n);
+      for (const [m] of G.adj.get(n) || []) {
+        if (D.has(m) || on.has(m)) continue;
+        const q = xy(G.pos.get(m)), L = Math.hypot(q[0] - p[0], q[1] - p[1]), lake = lakesWhole.find(k => inPoly(k, q)), dry = lake ? 0 : dry0 + L;
+        if (dry > 800) continue;
+        D.set(m, [dist0 + L, dry]); prev.set(m, n); todo.push(m); if (lake && dist0 + L > best) { best = dist0 + L; far = m; g = lake; }
+      }
+    }
+    const pts = []; for (let n = far; n !== e; n = prev.get(n)) pts.push(xy(G.pos.get(n)));
+    return pts.length ? { g, pts, far: best } : null; // from the far end back towards the pin
+  };
+  const tails = [route.ids, route.ids.slice().reverse()].map(ids => {
+    const own = reachOut(ids[0]); if (own) return own;
+    // the pin may have caught a side stream at the shore: then carry on from where that joins the river
+    let L = 0;
+    for (let i = 1; i < ids.length - 1; i++) {
+      const p = xy(G.pos.get(ids[i - 1])), q = xy(G.pos.get(ids[i])); L += Math.hypot(q[0] - p[0], q[1] - p[1]); if (L > Math.max(600, 10 * med)) break;
+      if ((G.adj.get(ids[i]) || []).length > 2) { const t = reachOut(ids[i]); if (t && t.far > 4 * L) return { ...t, join: q }; }
+    }
+    return null;
+  });
   for (const b of branches) if (!b.end) { let bi = 0, bd = Infinity; walk.forEach((p, i) => { const d = Math.hypot(p[0] - b.jp[0], p[1] - b.jp[1]); if (d < bd) { bd = d; bi = i; } }); b.gap = 2.2 * half(bi, 3000); b.pts = b.pts.filter(inWater); }
   const reach0 = Math.min(3000, Math.max(200, route.len * .06, med * 3));
-  return { k, o, name: route.name, len: route.len, line, walk, dry, polys, branches, med, reach0, mappedShare: wet.filter(Boolean).length / wet.length, pathLine: (() => { const P = new Path2D(); walk.forEach((p, i) => i ? P.lineTo(...p) : P.moveTo(...p)); return P; })(), pathDry: (() => { const P = new Path2D(); for (const r of dry) r.forEach((p, i) => i ? P.lineTo(...p) : P.moveTo(...p)); return P; })() };
+  return { k, o, name: route.name, len: route.len, line, walk, dry, polys, branches, sides, tails, med, reach0, mappedShare: wet.filter(Boolean).length / wet.length, pathLine: (() => { const P = new Path2D(); walk.forEach((p, i) => i ? P.lineTo(...p) : P.moveTo(...p)); return P; })(), pathDry: (() => { const P = new Path2D(); for (const r of dry) r.forEach((p, i) => i ? P.lineTo(...p) : P.moveTo(...p)); return P; })() };
 }
 // Decide which water belongs to this section: nearer to the route than to any side river or to the river beyond the ends.
 function trim(S, reach) {
@@ -584,44 +625,35 @@ function alphaOf(c) { // coverage, with a one-pixel empty border
   return { A, w, h };
 }
 const trace = c => { const { A, w, h } = alphaOf(c); return contour(A, w, h, 127.5).map(l => simplify([...l, l[0]], .3)).filter(l => l.length > 3).map(l => l.slice(0, -1).map(p => [p[0] - .5, p[1] - .5])); };
-// Measure the water's half-width at every point along its banks. Banks are later pushed out in proportion, so narrows stay narrow and wide water stays wide.
+// Trace the true banks once, then measure how wide the water is at every step along the river's course.
 function measure(S, O) {
-  const f = drawTrue(S, 4000, { ...O, rot: 0, min: .0004 }), { A, w, h } = alphaOf(f.c), cap = 25 * S.med * f.s, reach = 2 * cap + 1, at = p => f.toM([p[0] - .5, p[1] - .5]);
-  const cover = (x, y) => { const i = x | 0, j = y | 0; if (i < 0 || j < 0 || i >= w - 1 || j >= h - 1) return 0; const u = x - i, v = y - j, k = j * w + i; return (A[k] * (1 - u) + A[k + 1] * u) * (1 - v) + (A[k + w] * (1 - u) + A[k + w + 1] * u) * v; };
-  const rays = [-.7, -.35, 0, .35, .7].map(t => [Math.cos(t), Math.sin(t)]), banks = [];
-  const lakes = S.polys.filter(g => g.on && g.lake).map(g => ({ g, h: [] })), hit = newCanvas(1, 1).getContext('2d');
-  for (const loop of contour(A, w, h, 127.5)) {
-    const n = loop.length; if (n < 6) continue;
-    const half = new Float64Array(n), lake = new Int16Array(n);
-    for (let i = 0; i < n; i++) {
-      const p = loop[i], a = loop[(i + n - 3) % n], b = loop[(i + 3) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; let nx = -(b[1] - a[1]) / L, ny = (b[0] - a[0]) / L;
-      if (cover(p[0] + nx * .8, p[1] + ny * .8) < cover(p[0] - nx * .8, p[1] - ny * .8)) { nx = -nx; ny = -ny; }
-      if (i % 4) lake[i] = lake[i - 1];
-      else { const q = at([p[0] + nx * 1.5, p[1] + ny * 1.5]); lake[i] = lakes.findIndex(({ g: k }) => q[0] >= k.b[0] && q[0] <= k.b[2] && q[1] >= k.b[1] && q[1] <= k.b[3] && hit.isPointInPath(k.path, q[0], q[1], 'evenodd')); }
-      let best = reach;
-      for (const [c, q] of rays) { const dx = nx * c - ny * q, dy = nx * q + ny * c; let d = .8; while (d < best && cover(p[0] + dx * d, p[1] + dy * d) > 127) d += .4; if (d < best) best = d; }
-      half[i] = Math.log(Math.min(cap, best / 2));
-      if (lake[i] >= 0) { lakes[lake[i]].h.push(best / 2 / f.s); half[i] = Math.log(S.med * f.s); }
-    }
-    // mouths of side streams along a lakeshore are part of the shore, not river to be widened
-    const first = lake.findIndex(v => v >= 0);
-    if (first >= 0) for (let i = 1; i <= n;) {
-      if (lake[(first + i) % n] >= 0) { i++; continue; }
-      let j = i; while (lake[(first + j) % n] < 0) j++;
-      if (j - i < 40 * S.med * f.s) {
-        let close = 0, all = 0;
-        for (let q = i; q < j; q += 3) { const u = at(loop[(first + q) % n]); all++; if (S.walk.some(v => Math.abs(v[0] - u[0]) < 3 * S.med && Math.abs(v[1] - u[1]) < 3 * S.med)) close++; }
-        if (close < all / 2) { const k = lake[(first + i - 1) % n]; for (let q = i; q < j; q++) { lake[(first + q) % n] = k; half[(first + q) % n] = Math.log(S.med * f.s); } }
-      }
-      i = j;
-    }
-    // even out pixel noise along the bank
-    const r = Math.min((n - 1) >> 1, Math.max(14, Math.round(S.med * f.s * 3))), out = new Float64Array(n), river = i => lake[i] < 0 ? 1 : 0; let sum = 0, wet = 0;
-    for (let j = -r; j <= r; j++) { sum += half[(j + n) % n]; wet += river((j + n) % n); }
-    for (let i = 0; i < n; i++) { out[i] = Math.exp(sum / (2 * r + 1)) * Math.max(.02, wet / (2 * r + 1)); wet += river((i + r + 1) % n) - river((i - r + n) % n); sum += half[(i + r + 1) % n] - half[(i - r + n) % n]; }
-    banks.push({ m: loop.map(at), half: out.map(v => v / f.s), lake });
+  const f = drawTrue(S, 4000, { ...O, rot: 0, min: .0004 }), { A, w, h } = alphaOf(f.c), at = p => f.toM([p[0] - .5, p[1] - .5]), o = f.toM([-.5, -.5]), px = p => [(p[0] - o[0]) * f.s, (p[1] - o[1]) * f.s];
+  const cover = (x, y) => { const i = x | 0, j = y | 0; if (x < 0 || y < 0 || i >= w - 1 || j >= h - 1) return 0; const u = x - i, v = y - j, k = j * w + i; return (A[k] * (1 - u) + A[k + 1] * u) * (1 - v) + (A[k + w] * (1 - u) + A[k + w + 1] * u) * v; };
+  const lakes = S.polys.filter(g => g.on && g.lake), hit = newCanvas(1, 1).getContext('2d');
+  const lakeAt = q => lakes.findIndex(k => q[0] >= k.b[0] && q[0] <= k.b[2] && q[1] >= k.b[1] && q[1] <= k.b[3] && hit.isPointInPath(k.path, q[0], q[1], 'evenodd'));
+  // distance to the bank from a point in the water, in pixels: the shortest of a few rays fanned around a direction
+  const cap = 25 * S.med * f.s, fan = [-.35, 0, .35].map(t => [Math.cos(t), Math.sin(t)]);
+  const toBank = (x, y, nx, ny, from) => { let best = cap; for (const [c, q] of fan) { const dx = nx * c - ny * q, dy = nx * q + ny * c; let d = from, was = 255; while (d < best) { const v = cover(x + dx * d, y + dy * d); if (v < 128) { d -= .4 * (128 - v) / Math.max(1, was - v); break; } was = v; d += .4; } if (d < best) best = Math.max(0, d); } return best; };
+  S.banks = contour(A, w, h, 127.5).filter(l => l.length > 5).map(l => l.map(at)); S.bankStep = 1 / f.s; S.pathKey = null;
+  // the river's course, in even steps, with its middle and half-width at each one
+  const gap = S.lineStep = Math.max(1 / f.s, S.len / 12000); S.courses = [];
+  const [head, foot] = S.tails.map(t => t && S.lakes.includes(t.g) ? t : { pts: [] }), closest = q => { let b = 0, m = Infinity; S.walk.forEach((p, i) => { const d = Math.hypot(p[0] - q[0], p[1] - q[1]); if (d < m) { m = d; b = i; } }); return b; };
+  const main = [...head.pts, ...S.walk.slice(head.join ? closest(head.join) : 0, foot.join ? closest(foot.join) + 1 : undefined), ...foot.pts.slice().reverse()];
+  for (const line of [main, ...S.sides]) {
+    const even = [line[0]]; let left = gap;
+    for (let i = 1; i < line.length; i++) { const a = line[i - 1], b = line[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]); let d = left; for (; d <= L; d += gap) even.push([a[0] + (b[0] - a[0]) * d / L, a[1] + (b[1] - a[1]) * d / L]); left = d - L; }
+    even.push(line.at(-1));
+    const way = softenOpen(even, Math.max(2, S.med / gap)); let run = null;
+    even.forEach((p, i) => {
+      const [x, y] = px(p); if (cover(x, y) < 100 && line !== main) { run = null; return; }
+      if (!run) S.courses.push(run = { mid: [], wide: [] });
+      const a = way[Math.max(0, i - 2)], b = way[Math.min(way.length - 1, i + 2)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / L, ny = (b[0] - a[0]) / L;
+      const l = toBank(x, y, -nx, -ny, 0) / f.s, r = toBank(x, y, nx, ny, 0) / f.s;
+      run.mid.push([p[0] + nx * (r - l) / 2, p[1] + ny * (r - l) / 2]); run.wide.push([Math.max((l + r) / 2, .5 / f.s), lakeAt(p)]);
+    });
   }
-  S.banks = banks; S.bankStep = 1 / f.s; S.lakeHalf = lakes.map(l => l.h.sort((a, b) => a - b)[Math.floor(l.h.length * .98)] || 0); S.pathKey = null;
+  S.courses = S.courses.filter(c => c.mid.length > 8);
+  for (const c of S.courses) c.open = [c.wide[0], c.wide.at(-1)].map(q => q[1] >= 0 && S.lakes.includes(lakes[q[1]])); // ends out on a lake that is shown whole
 }
 // Soften a line of points: three running averages, which together act like a Gaussian.
 function soften(p, r, closed) {
@@ -634,38 +666,59 @@ function soften(p, r, closed) {
   }
   return p;
 }
-function buildPaths(S, smooth) {
-  const sigma = smooth * S.size, groups = new Map(), lakePaths = S.lakeHalf.map(() => new Path2D());
-  const longest = Math.max(...S.banks.map(b => b.m.length));
+// The same for a line with two ends. Ends stay exactly where they are (turn), or level off (for widths).
+function softenOpen(p, r, turn = true) {
+  const n = p.length; r = Math.min(Math.round(r), (n - 1) / 3 | 0); if (r < 1) return p;
+  const e = 3 * r, a = p[0], b = p[n - 1], pre = [], post = [], flip = (o, q) => turn ? [2 * o[0] - q[0], 2 * o[1] - q[1]] : q;
+  for (let i = e; i > 0; i--) pre.push(flip(a, p[i]));
+  for (let i = 1; i <= e; i++) post.push(flip(b, p[n - 1 - i]));
+  return soften([...pre, ...p, ...post], r, false).slice(e, e + n);
+}
+function buildPaths(S, smooth, k) {
+  const sigma = smooth * S.size, longest = Math.max(...S.banks.map(b => b.length));
   S.outline = new Path2D(); S.edge = [];
-  for (const { m: raw, half, lake } of S.banks) {
+  for (const raw of S.banks) {
     if (raw.length < longest && raw.length * S.bankStep < 8 * sigma) continue; // specks and islets smaller than the smoothing
-    const m = soften(raw, sigma / S.bankStep, true), n = m.length;
-    m.forEach((p, i) => i ? S.outline.lineTo(...p) : S.outline.moveTo(...p)); S.outline.closePath();
-    let was = null, P, from = -1;
-    for (let i = 0; i <= n; i++) {
-      const p = m[i % n], k = lake[i % n], g = Math.round(Math.log(half[i % n]) / .03);
-      if (k >= 0) from === k ? lakePaths[k].lineTo(...p) : lakePaths[k].moveTo(...p); from = k;
-      if (i % 4 === 0) S.edge.push([p[0], p[1], half[i % n], k]);
-      if (g !== was) { if (P) P.lineTo(...p); P = groups.get(g) || groups.set(g, new Path2D()).get(g); P.moveTo(...p); was = g; } else P.lineTo(...p);
-    }
+    const m = soften(raw, sigma / S.bankStep, true);
+    m.forEach((p, i) => { i ? S.outline.lineTo(...p) : S.outline.moveTo(...p); if (i % 4 === 0) S.edge.push(p); }); S.outline.closePath();
   }
-  S.lakeEdges = lakePaths.map((path, i) => ({ path, half: S.lakeHalf[i] }));
-  S.groups = [...groups].map(([g, path]) => [Math.exp(g * .03), path]);
+  // Widen the river: at each step, stretch its real width straight out from the middle.
+  // Detail shorter than the widened river itself is eased out, so bulges swell and taper instead of turning into blobs.
+  S.ribbon = new Path2D(); S.ribbonEdge = new Path2D();
+  const step = S.lineStep, big = k * S.med, spread = m => Math.hypot(m, sigma) / step;
+  if (k > 1) for (const { mid, wide, open } of S.courses) {
+    const c = softenOpen(mid, spread(.3 * big)), way = softenOpen(mid, spread(.9 * big)), base = softenOpen(wide.map(q => [q[0], 0]), spread(3 * big), false), n = c.length, L = [], R = [], pools = new Map();
+    for (const [w, id] of wide) if (id >= 0) { const t = pools.get(id) || pools.set(id, [0, 0]).get(id); t[0] += w; t[1]++; }
+    const half = softenOpen(wide.map(([raw, id], i) => {
+      const w = Math.min(raw, 2.5 * base[i][0]);
+      const u = w / S.med, wide = big * (u < 1 ? u : 1 + (1 - Math.exp(1 - u))); // in proportion, easing off where the water is much wider than usual
+      if (id < 0) return [Math.max(w, wide), 0];
+      const t = pools.get(id), own = Math.max(0, Math.min(1, (t[0] / t[1] / big - .5) / .6)); // 1: a lake wider than the widened river, which is left to show its real shoreline
+      return [wide * (1 - own) + Math.min(w, .9 * big) * own, 0];
+    }), spread(.25 * big), false);
+    const taper = Math.min(n / 2, 1.6 * big / step); // round off an end that sits out on a lake
+    for (let i = 0; i < n; i++) {
+      const a = way[Math.max(0, i - 1)], b = way[Math.min(n - 1, i + 1)], d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / d, ny = (b[0] - a[0]) / d;
+      let v = half[i][0]; [i, n - 1 - i].forEach((e, j) => { if (open[j] && e < taper) v *= Math.sqrt(1 - (1 - e / taper) ** 2); });
+      L.push([c[i][0] - nx * v, c[i][1] - ny * v]); R.push([c[i][0] + nx * v, c[i][1] + ny * v]);
+      if (i % 4 === 0) S.edge.push(L[i], R[i]);
+    }
+    // filled a slice at a time, all wound the same way, so tight bends don't cancel out
+    const tri = (p, q, t) => { if ((q[0] - p[0]) * (t[1] - p[1]) < (q[1] - p[1]) * (t[0] - p[0])) [q, t] = [t, q]; S.ribbon.moveTo(...p); S.ribbon.lineTo(...q); S.ribbon.lineTo(...t); S.ribbon.closePath(); };
+    for (let i = 1; i < n; i++) { tri(L[i - 1], R[i - 1], R[i]); tri(L[i - 1], R[i], L[i]); }
+    [...L, ...R.reverse()].forEach((p, i) => i ? S.ribbonEdge.lineTo(...p) : S.ribbonEdge.moveTo(...p)); S.ribbonEdge.closePath();
+  }
   const gap = S.len / S.walk.length, cut = Math.min(S.walk.length >> 2, Math.round(1.5 * sigma / gap)), line = soften(S.walk, sigma / gap, false).slice(cut, S.walk.length - cut);
   S.softLine = new Path2D(); line.forEach((p, i) => i ? S.softLine.lineTo(...p) : S.softLine.moveTo(...p));
 }
 function draw(S, longest, O) {
   if (O.k === 1 && !O.even && !O.smooth) return drawTrue(S, longest, O).c;
   if (S.outKey !== O.nom) { measure(S, O); S.outKey = O.nom; }
-  if (S.pathKey !== O.smooth) { buildPaths(S, O.smooth); S.pathKey = O.smooth; }
-  const boost = h => (O.k - 1) * h * Math.exp(-h / (6 * S.med)); // fades out on open water, so lakes keep their real shoreline
-  // a lake is only widened if the boosted river would otherwise swallow it
-  const swell = l => l ? Math.min((O.k - 1) * l.half, Math.max(0, O.k * S.med * 1.15 - l.half)) : 0;
-  const even = O.even * S.size, min = O.min * S.size, { c, g } = fit(S.edge, longest, O.rot, S.size * .008 + min / 2, p => Math.max(boost(p[2]), swell(S.lakeEdges[p[3]])) + even / 2);
+  const key = O.smooth + ' ' + O.k; if (S.pathKey !== key) { buildPaths(S, O.smooth, O.k); S.pathKey = key; }
+  const even = O.even * S.size, min = O.min * S.size, { c, g } = fit(S.edge, longest, O.rot, S.size * .008 + min / 2, () => even / 2);
   g.fillStyle = g.strokeStyle = O.colour; g.fill(S.outline); // islands run the other way round, so they stay open
-  for (const [half, path] of S.groups) { const w = 2 * boost(half) + even; if (w > 0) { g.lineWidth = w; g.stroke(path); } }
-  for (const l of S.lakeEdges) { const d = swell(l); if (d) { g.lineWidth = 2 * d + even; g.stroke(l.path); } }
+  g.fill(S.ribbon);
+  if (even) { g.lineWidth = even; g.stroke(S.outline); g.stroke(S.ribbonEdge); }
   if (min) { g.lineWidth = min; g.stroke(S.softLine); }
   return c;
 }
