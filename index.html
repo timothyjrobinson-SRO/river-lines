@@ -30,7 +30,12 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 380px;min-height:0}
 #shapeView{position:absolute;inset:0;display:block;background:#fff}
 #shapeView.check{background:repeating-conic-gradient(#eef0f5 0 25%,#fff 0 50%) 0 0/24px 24px}
 #shapeView.dark{background:#1d1f2b}
-#preview{position:absolute;left:28px;top:28px;width:calc(100% - 56px);height:calc(100% - 100px);object-fit:contain}
+#preview{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:pan-y;outline-offset:-4px}
+#preview.in{touch-action:none}#preview.drag{cursor:grabbing}
+.zoom{position:absolute;right:16px;top:16px;display:flex;align-items:center;gap:2px;padding:4px;background:#fff;border:1px solid var(--line);border-radius:999px}
+.zoom button{min-width:40px;min-height:40px;padding:0 12px;border:0;border-radius:999px;background:none;font-weight:600;cursor:pointer}
+.zoom button:hover:not(:disabled){background:var(--tint);color:var(--pinkd)}.zoom button:disabled{color:#a3a8b8;cursor:default}
+.zoom output{min-width:52px;text-align:center;font:400 13px 'JetBrains Mono',monospace;color:var(--mute)}
 .bgs{position:absolute;left:16px;bottom:16px;display:flex;gap:2px;padding:4px;background:#fff;border:1px solid var(--line);border-radius:999px}
 .bgs button{min-height:36px;padding:0 14px;border:0;border-radius:999px;background:none;font-size:13px;font-weight:600;color:var(--mute);cursor:pointer}
 .bgs button[aria-pressed=true]{background:var(--tint);color:var(--pinkd)}
@@ -114,7 +119,8 @@ summary{min-height:44px;line-height:44px;font-weight:600;cursor:pointer}details 
       <div id="results" hidden></div>
     </div>
     <div id="shapeView" class="check" hidden>
-      <canvas id="preview" role="img" aria-label="Your river shape"></canvas>
+      <canvas id="preview" tabindex="0" role="img" aria-label="Your river shape. Plus and minus keys zoom, arrow keys move, zero fits the whole shape."></canvas>
+      <div class="zoom" role="group" aria-label="Zoom"><button id="zOut" aria-label="Zoom out">−</button><output id="zPct">100%</output><button id="zIn" aria-label="Zoom in">+</button><button id="zFit">Fit</button></div>
       <div class="bgs" role="group" aria-label="Preview background">
         <button data-bg="check" aria-pressed="true">Transparent</button><button data-bg="" aria-pressed="false">White</button><button data-bg="dark" aria-pressed="false">Dark</button>
       </div>
@@ -509,9 +515,11 @@ const opt = () => ({ colour, k: factor(), even: +$('even').value / 1000, min: +$
 function fit(pts, longest, rot, pad, room = () => 0) {
   const co = Math.cos(rot), si = Math.sin(rot), b = [Infinity, Infinity, -Infinity, -Infinity];
   for (const p of pts) { const x = p[0] * co - p[1] * si, y = p[0] * si + p[1] * co, e = room(p); b[0] = Math.min(b[0], x - e); b[1] = Math.min(b[1], y - e); b[2] = Math.max(b[2], x + e); b[3] = Math.max(b[3], y + e); }
-  const bw = b[2] - b[0] + 2 * pad, bh = b[3] - b[1] + 2 * pad, s = longest / Math.max(bw, bh), c = newCanvas(Math.max(1, Math.round(bw * s)), Math.max(1, Math.round(bh * s))), g = c.getContext('2d');
+  const bw = b[2] - b[0] + 2 * pad, bh = b[3] - b[1] + 2 * pad, v = longest.z ? longest : null; // a number is a finished picture's size; an object is the zoomable preview
+  const s = v ? Math.min(v.w / bw, v.h / bh) * v.z : longest / Math.max(bw, bh), c = v ? newCanvas(v.cw, v.ch) : newCanvas(Math.max(1, Math.round(bw * s)), Math.max(1, Math.round(bh * s))), g = c.getContext('2d');
+  const ox = v ? v.cx - bw * s / 2 : 0, oy = v ? v.cy - bh * s / 2 : 0;
   if (!g) throw new Error('size');
-  g.setTransform(s * co, s * si, -s * si, s * co, (pad - b[0]) * s, (pad - b[1]) * s); g.lineJoin = g.lineCap = 'round';
+  g.setTransform(s * co, s * si, -s * si, s * co, (pad - b[0]) * s + ox, (pad - b[1]) * s + oy); g.lineJoin = g.lineCap = 'round';
   return { c, g, s, toM: p => { const x = p[0] / s - pad + b[0], y = p[1] / s - pad + b[1]; return [x * co + y * si, y * co - x * si]; } };
 }
 const basePad = (S, O) => Math.max(O.min * S.size, S.dry.length ? O.nom : 0) / 2 + S.size * .008;
@@ -691,9 +699,52 @@ function show(which) {
 }
 $('tabMap').onclick = () => { say(''); show('map'); }; $('tabShape').onclick = () => show('shape');
 const reachM = () => 50 * Math.pow(200, $('reach').value / 100); // 50 m to 10 km
+/* ---------- zooming the preview ---------- */
+const zoom = { z: 1, x: 0, y: 0 }, MAXZ = 20; let frame = 0;
+function paint() {
+  frame = 0; const p = $('preview'), W = p.clientWidth, H = p.clientHeight; if (!shape || !W || !H) return;
+  const d = Math.min(2, devicePixelRatio || 1), cw = Math.round(W * d), ch = Math.round(H * d);
+  // redrawn from the shape itself at every zoom, so it stays sharp
+  const c = draw(shape, { z: zoom.z, w: cw - 48 * d, h: ch - 136 * d, cw, ch, cx: cw / 2 + zoom.x * d, cy: ch / 2 + zoom.y * d }, opt());
+  if (p.width !== cw || p.height !== ch) { p.width = cw; p.height = ch; }
+  const g = p.getContext('2d'); g.clearRect(0, 0, cw, ch); g.drawImage(c, 0, 0);
+  $('zPct').value = Math.round(zoom.z * 100) + '%'; $('zOut').disabled = zoom.z <= 1; $('zIn').disabled = zoom.z >= MAXZ; $('zFit').disabled = zoom.z === 1 && !zoom.x && !zoom.y;
+  p.classList.toggle('in', zoom.z > 1);
+}
+const repaint = () => { frame ||= requestAnimationFrame(paint); };
+function moveTo(z, x, y) {
+  const p = $('preview'); zoom.z = Math.max(1, Math.min(MAXZ, z));
+  const mx = p.clientWidth / 2 * (zoom.z - 1), my = p.clientHeight / 2 * (zoom.z - 1); // keep the shape in reach
+  zoom.x = Math.max(-mx, Math.min(mx, x)); zoom.y = Math.max(-my, Math.min(my, y)); repaint();
+}
+function zoomBy(k, px = 0, py = 0) { const z = Math.max(1, Math.min(MAXZ, zoom.z * k)), q = z / zoom.z; moveTo(z, px - (px - zoom.x) * q, py - (py - zoom.y) * q); }
+{
+  const p = $('preview'), fingers = new Map(), at = e => { const b = p.getBoundingClientRect(); return [e.clientX - b.left - b.width / 2, e.clientY - b.top - b.height / 2]; };
+  $('zIn').onclick = () => zoomBy(1.5); $('zOut').onclick = () => zoomBy(1 / 1.5); $('zFit').onclick = () => moveTo(1, 0, 0);
+  p.addEventListener('wheel', e => { e.preventDefault(); zoomBy(Math.exp(-Math.max(-120, Math.min(120, e.deltaY * (e.deltaMode ? 30 : 1))) * (e.ctrlKey ? .01 : .003)), ...at(e)); }, { passive: false });
+  p.ondblclick = e => zoomBy(2, ...at(e));
+  p.onpointerdown = e => { fingers.set(e.pointerId, at(e)); p.setPointerCapture(e.pointerId); p.classList.add('drag'); };
+  p.onpointermove = e => {
+    if (!fingers.has(e.pointerId)) return;
+    const was = [...fingers.values()], q = at(e), old = fingers.get(e.pointerId); fingers.set(e.pointerId, q);
+    if (was.length === 1) moveTo(zoom.z, zoom.x + q[0] - old[0], zoom.y + q[1] - old[1]);
+    else if (was.length === 2) {
+      const now = [...fingers.values()], gap = f => Math.hypot(f[0][0] - f[1][0], f[0][1] - f[1][1]) || 1, mid = f => [(f[0][0] + f[1][0]) / 2, (f[0][1] + f[1][1]) / 2], a = mid(was), b = mid(now);
+      zoomBy(gap(now) / gap(was), ...a); moveTo(zoom.z, zoom.x + b[0] - a[0], zoom.y + b[1] - a[1]);
+    }
+  };
+  p.onpointerup = p.onpointercancel = e => { fingers.delete(e.pointerId); if (!fingers.size) p.classList.remove('drag'); };
+  p.onkeydown = e => {
+    const a = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] }[e.key];
+    if (e.ctrlKey || e.metaKey) return;
+    if (a && zoom.z > 1) moveTo(zoom.z, zoom.x + a[0], zoom.y + a[1]); else if (e.key === '+' || e.key === '=') zoomBy(1.5); else if (e.key === '-') zoomBy(1 / 1.5); else if (e.key === '0') moveTo(1, 0, 0); else return;
+    e.preventDefault();
+  };
+  const watch = new ResizeObserver(repaint); watch.observe(p);
+}
 function refresh() {
   if (!shape) return; const S = shape, O = opt(), inches = $('size').value / 300, mm = w => w / S.size * inches * 25.4, f = v => v < 1 ? v.toFixed(2) + ' mm' : v.toFixed(1) + ' mm';
-  const c = draw(S, 2600, O), p = $('preview'); p.width = c.width; p.height = c.height; p.getContext('2d').drawImage(c, 0, 0);
+  paint();
   $('oThick').value = O.k === 1 ? 'true width' : O.k + '× real width'; $('oEven').value = O.even ? '+' + f(mm(O.even * S.size)) : 'none'; $('oMin').value = O.min ? f(mm(O.min * S.size)) : 'off'; $('oNom').value = O.nom + ' m'; $('oReach').value = km(reachM()); if (document.activeElement !== $('rotN')) $('rotN').value = $('rot').value; if (document.activeElement !== $('hex')) $('hex').value = colour.toUpperCase();
   const t = mm(S.med * 2);
   $('thickNote').textContent = `Narrows stay narrow and wide stretches stay wide. Larger lakes keep their real outline. True to scale, a typical stretch would print ${f(t)} wide.`;
@@ -704,7 +755,7 @@ $('make').onclick = async () => {
   try {
     const r = route, water = await loadWater(r); if (me !== job) return;
     await busy('Tracing the shape');
-    const S = buildShape(r, water); $('reach').value = Math.round(100 * Math.log(S.reach0 / 50) / Math.log(200)); $('rot').value = 0; trim(S, reachM()); setFactor(suggested(S)); shape = S;
+    const S = buildShape(r, water); $('reach').value = Math.round(100 * Math.log(S.reach0 / 50) / Math.log(200)); $('rot').value = 0; trim(S, reachM()); setFactor(suggested(S)); shape = S; zoom.z = 1; zoom.x = zoom.y = 0;
     $('name').textContent = S.name; const pc = Math.round(S.mappedShare * 100);
     $('mapped').textContent = pc >= 99 ? 'Both banks are mapped the whole way, so the shape is real.' : pc < 2 ? 'The banks aren\'t mapped here, only the river\'s course. The width is an estimate you can set below.' : `Real banks for ${pc}% of this section. The rest follows the river's course at an estimated width.`;
     $('nomWrap').hidden = pc >= 99;
