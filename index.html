@@ -439,7 +439,7 @@ const newCanvas = (w, h) => { const c = document.createElement('canvas'); c.widt
 function toPath(loops, f = p => p) { const P = new Path2D(); for (const l of loops) { l.forEach((p, i) => { const q = f(p); i ? P.lineTo(q[0], q[1]) : P.moveTo(q[0], q[1]); }); P.closePath(); } return P; }
 
 /* ---------- the shape ---------- */
-let shape = null; // everything drawn, in metres
+let draft = false, shape = null; // shape: everything drawn, in metres
 let source = null; // the route and water it was made from
 let current = null; // the saved river being worked on: {id, name, was}
 async function loadWater(route) {
@@ -646,7 +646,7 @@ function measure(S, O) {
     const way = softenOpen(even, Math.max(2, S.med / gap)); let run = null;
     even.forEach((p, i) => {
       const [x, y] = px(p); if (cover(x, y) < 100 && line !== main) { run = null; return; }
-      if (!run) S.courses.push(run = { mid: [], wide: [] });
+      if (!run) S.courses.push(run = { mid: [], wide: [], main: line === main });
       const a = way[Math.max(0, i - 2)], b = way[Math.min(way.length - 1, i + 2)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / L, ny = (b[0] - a[0]) / L;
       const l = toBank(x, y, -nx, -ny, 0) / f.s, r = toBank(x, y, nx, ny, 0) / f.s;
       run.mid.push([p[0] + nx * (r - l) / 2, p[1] + ny * (r - l) / 2]); run.wide.push([Math.max((l + r) / 2, .5 / f.s), lakeAt(p)]);
@@ -674,7 +674,7 @@ function softenOpen(p, r, turn = true) {
   for (let i = 1; i <= e; i++) post.push(flip(b, p[n - 1 - i]));
   return soften([...pre, ...p, ...post], r, false).slice(e, e + n);
 }
-function buildPaths(S, smooth, k) {
+function buildPaths(S, smooth, k, res) {
   const sigma = smooth * S.size, longest = Math.max(...S.banks.map(b => b.length));
   S.outline = new Path2D(); S.edge = [];
   for (const raw of S.banks) {
@@ -684,10 +684,10 @@ function buildPaths(S, smooth, k) {
   }
   // Widen the river: at each step, stretch its real width straight out from the middle.
   // Detail shorter than the widened river itself is eased out, so bulges swell and taper instead of turning into blobs.
-  S.ribbon = new Path2D(); S.ribbonEdge = new Path2D();
+  const ribbon = new Path2D(), filled = []; let river = null;
   const step = S.lineStep, big = k * S.med, spread = m => Math.hypot(m, sigma) / step;
-  if (k > 1) for (const { mid, wide, open } of S.courses) {
-    const c = softenOpen(mid, spread(.3 * big)), way = softenOpen(mid, spread(.9 * big)), base = softenOpen(wide.map(q => [q[0], 0]), spread(3 * big), false), n = c.length, L = [], R = [], pools = new Map();
+  if (k > 1) for (const { mid, wide, open, main } of S.courses) {
+    let c = softenOpen(mid, spread(.3 * big)), way = softenOpen(mid, spread(.9 * big)), base = softenOpen(wide.map(q => [q[0], 0]), spread(3 * big), false), n = c.length, L = [], R = [], pools = new Map();
     for (const [w, id] of wide) if (id >= 0) { const t = pools.get(id) || pools.set(id, [0, 0]).get(id); t[0] += w; t[1]++; }
     const half = softenOpen(wide.map(([raw, id], i) => {
       const w = Math.min(raw, 2.5 * base[i][0]);
@@ -696,17 +696,35 @@ function buildPaths(S, smooth, k) {
       const t = pools.get(id), own = Math.max(0, Math.min(1, (t[0] / t[1] / big - .5) / .6)); // 1: a lake wider than the widened river, which is left to show its real shoreline
       return [wide * (1 - own) + Math.min(w, .9 * big) * own, 0];
     }), spread(.25 * big), false);
-    const taper = Math.min(n / 2, 1.6 * big / step); // round off an end that sits out on a lake
+    const fades = open.slice(); let round = 1.6 * big;
+    if (main) river = { mid, c, half };
+    else if (river) {
+      // A side channel starts and ends on the river. If widening closes the gap, fill the island in rather than leave a sliver.
+      const close = (list, q) => { let b = 0, m = Infinity; for (let i = 0; i < list.length; i++) { const d = (list[i][0] - q[0]) ** 2 + (list[i][1] - q[1]) ** 2; if (d < m) { m = d; b = i; } } return [b, Math.sqrt(m)]; };
+      const a = close(river.mid, mid[0])[0], z = close(river.mid, mid[n - 1])[0], move = i => [river.c[i][0] - river.mid[i][0], river.c[i][1] - river.mid[i][1]], ma = move(a), mz = move(z);
+      c = c.map((q, i) => { const t = i / (n - 1); return [q[0] + ma[0] * (1 - t) + mz[0] * t, q[1] + ma[1] * (1 - t) + mz[1] * t]; }); // follow the river where smoothing has moved it
+      let clear = -Infinity; for (let j = 1; j < 16; j++) { const i = Math.round(j / 16 * (n - 1)), [e, d] = close(river.c, c[i]); clear = Math.max(clear, d - river.half[e][0] - half[i][0]); }
+      if (clear < Math.max(.25 * big, .3 * sigma)) { const back = a < z ? river.c.slice(a, z + 1).reverse() : river.c.slice(z, a + 1); if (back.length < 6 * n) filled.push(toPath([[...c, ...back]])); if (n * step < 6 * big + 6 * sigma) continue; }
+      fades[0] = fades[1] = true; round = 1.6 * big + sigma; // its ends thin out inside the river, so no corners show
+    }
+    const taper = Math.min(n / 2, round / step); // round off an end that sits out on a lake
     for (let i = 0; i < n; i++) {
       const a = way[Math.max(0, i - 1)], b = way[Math.min(n - 1, i + 1)], d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / d, ny = (b[0] - a[0]) / d;
-      let v = half[i][0]; [i, n - 1 - i].forEach((e, j) => { if (open[j] && e < taper) v *= Math.sqrt(1 - (1 - e / taper) ** 2); });
+      let v = half[i][0]; [i, n - 1 - i].forEach((e, j) => { if (fades[j] && e < taper) v *= Math.sqrt(1 - (1 - e / taper) ** 2); });
       L.push([c[i][0] - nx * v, c[i][1] - ny * v]); R.push([c[i][0] + nx * v, c[i][1] + ny * v]);
       if (i % 4 === 0) S.edge.push(L[i], R[i]);
     }
     // filled a slice at a time, all wound the same way, so tight bends don't cancel out
-    const tri = (p, q, t) => { if ((q[0] - p[0]) * (t[1] - p[1]) < (q[1] - p[1]) * (t[0] - p[0])) [q, t] = [t, q]; S.ribbon.moveTo(...p); S.ribbon.lineTo(...q); S.ribbon.lineTo(...t); S.ribbon.closePath(); };
-    for (let i = 1; i < n; i++) { tri(L[i - 1], R[i - 1], R[i]); tri(L[i - 1], R[i], L[i]); }
-    [...L, ...R.reverse()].forEach((p, i) => i ? S.ribbonEdge.lineTo(...p) : S.ribbonEdge.moveTo(...p)); S.ribbonEdge.closePath();
+    const tri = (p, q, t) => { if ((q[0] - p[0]) * (t[1] - p[1]) < (q[1] - p[1]) * (t[0] - p[0])) [q, t] = [t, q]; ribbon.moveTo(...p); ribbon.lineTo(...q); ribbon.lineTo(...t); ribbon.closePath(); };
+    const hop = Math.max(1, Math.floor(.05 * big / step));
+    for (let j = 0; j < n - 1; j += hop) { const i = Math.min(n - 1, j + hop); tri(L[j], R[j], R[i]); tri(L[j], R[i], L[i]); }
+  }
+  // Merge everything into one outline. Smoothing then runs along that finished edge, so no piece can be missed.
+  S.shape = S.outline;
+  if (k > 1) {
+    const f = fit(S.edge, res, 0, S.size * .01); f.g.fill(S.outline); f.g.fill(ribbon); for (const q of filled) f.g.fill(q);
+    const { A, w, h } = alphaOf(f.c), soft = .5 * sigma * f.s, loops = contour(A, w, h, 127.5), most = Math.max(...loops.map(l => l.length));
+    S.shape = toPath(loops.filter(l => l.length === most || l.length > Math.max(5, 8 * soft)).map(l => soften(l, soft, true)), p => f.toM([p[0] - .5, p[1] - .5]));
   }
   const gap = S.len / S.walk.length, cut = Math.min(S.walk.length >> 2, Math.round(1.5 * sigma / gap)), line = soften(S.walk, sigma / gap, false).slice(cut, S.walk.length - cut);
   S.softLine = new Path2D(); line.forEach((p, i) => i ? S.softLine.lineTo(...p) : S.softLine.moveTo(...p));
@@ -714,11 +732,10 @@ function buildPaths(S, smooth, k) {
 function draw(S, longest, O) {
   if (O.k === 1 && !O.even && !O.smooth) return drawTrue(S, longest, O).c;
   if (S.outKey !== O.nom) { measure(S, O); S.outKey = O.nom; }
-  const key = O.smooth + ' ' + O.k; if (S.pathKey !== key) { buildPaths(S, O.smooth, O.k); S.pathKey = key; }
+  const res = draft && longest.z ? 2000 : 4000, key = O.smooth + ' ' + O.k; if (S.pathKey !== key || S.pathRes < res) { buildPaths(S, O.smooth, O.k, res); S.pathKey = key; S.pathRes = res; }
   const even = O.even * S.size, min = O.min * S.size, { c, g } = fit(S.edge, longest, O.rot, S.size * .008 + min / 2, () => even / 2);
-  g.fillStyle = g.strokeStyle = O.colour; g.fill(S.outline); // islands run the other way round, so they stay open
-  g.fill(S.ribbon);
-  if (even) { g.lineWidth = even; g.stroke(S.outline); g.stroke(S.ribbonEdge); }
+  g.fillStyle = g.strokeStyle = O.colour; g.fill(S.shape); // islands run the other way round, so they stay open
+  if (even) { g.lineWidth = even; g.stroke(S.shape); }
   if (min) { g.lineWidth = min; g.stroke(S.softLine); }
   return c;
 }
@@ -904,7 +921,8 @@ function refresh() {
   const t = mm(S.med * 2);
   $('thickNote').textContent = `Narrows stay narrow and wide stretches stay wide. Larger lakes keep their real outline. True to scale, a typical stretch would print ${f(t)} wide.`;
 }
-const later = () => { clearTimeout(timer); timer = setTimeout(refresh, 30); };
+// while a slider moves, draw a quicker version; once it rests, the full one
+const later = () => { clearTimeout(timer); timer = setTimeout(() => { draft = true; refresh(); draft = false; timer = setTimeout(refresh, 250); }, 30); };
 // Turn a route and its water into the shape on screen. keep = settings to bring back; without it the editor starts fresh.
 function build(r, water, keep) {
   const S = buildShape(r, water); $('reach').value = Math.round(100 * Math.log(S.reach0 / 50) / Math.log(200)); $('rot').value = 0; if (keep) applySettings(keep);
