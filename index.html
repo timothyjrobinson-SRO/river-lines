@@ -84,6 +84,10 @@ select{width:100%;min-height:48px;border:1px solid var(--line);border-radius:10p
 .sw label{background:conic-gradient(#EA2088,#ffb400,#2bb673,#1e8fe1,#7a3fe0,#EA2088)}
 .sw input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
 .chk{display:flex;gap:10px;align-items:center;min-height:44px;cursor:pointer}.chk input{width:20px;height:20px;accent-color:var(--pink);flex:none}
+.num{width:92px;min-height:40px;border:1px solid var(--line);border-radius:8px;padding:0 10px;font:400 14px 'JetBrains Mono',monospace}
+.inline{display:flex;align-items:center;justify-content:space-between;margin-top:12px}.ctl b{align-items:center}
+.small{gap:8px;margin-top:6px}.small .btn{flex:1;padding:0 8px;min-height:44px;font-size:14px;white-space:nowrap}
+summary{min-height:44px;line-height:44px;font-weight:600;cursor:pointer}details .panel{padding-top:10px}
 .note{font-size:13px}.note a{color:var(--pinkd)}
 .pin{border:3px solid #fff;border-radius:50%;box-shadow:0 2px 8px rgba(15,18,83,.45);background:var(--pink);color:#fff;font:700 14px/26px Lexend,sans-serif;text-align:center}
 .pin.b{background:var(--navy)}.pin.v{background:#fff;border-color:var(--pink)}
@@ -141,13 +145,20 @@ select{width:100%;min-height:48px;border:1px solid var(--line);border-radius:10p
     <div id="pShape" class="panel" hidden>
       <div><h2 id="name"></h2><p id="mapped"></p></div>
       <dl id="shapeFacts" class="facts"></dl>
-      <div><b>Colour</b><div class="sw" id="sw"></div></div>
-      <label class="ctl"><b>Extra thickness <output id="oThick"></output></b><input type="range" id="thick" min="0" max="30" step="1" value="0"><small id="thickNote"></small></label>
-      <label class="ctl"><b>Thinnest line <output id="oMin"></output></b><input type="range" id="min" min="0" max="12" step="1" value="2"><small>Keeps narrow stretches from vanishing. Zero is strictly true to scale.</small></label>
-      <label class="ctl" id="nomWrap"><b>Width where banks aren't mapped <output id="oNom"></output></b><input type="range" id="nom" min="2" max="150" step="1" value="15"></label>
-      <label class="ctl"><b>Lakes and bays reach <output id="oReach"></output></b><input type="range" id="reach" min="0" max="100" step="1"><small>How far from the river line to keep open water.</small></label>
-      <label class="chk"><input type="checkbox" id="side" checked> Keep side channels around islands</label>
-      <label class="ctl"><b>Rotate <output id="oRot"></output></b><input type="range" id="rot" min="-180" max="180" step="1" value="0"></label>
+      <h2 style="margin:0">Edit the line</h2>
+      <div><b>Colour</b><div class="sw" id="sw"></div>
+        <label class="inline">Colour code <input id="hex" class="num" maxlength="7" spellcheck="false" autocomplete="off"></label></div>
+      <label class="ctl"><b>Thickness <output id="oThick"></output></b><input type="range" id="thick" min="0" max="100" step="1" value="0"><small id="thickNote"></small></label>
+      <div class="ctl"><b><label for="rot">Rotate</label><span><input id="rotN" class="num" type="number" min="-180" max="180" aria-label="Rotation in degrees"> °</span></b>
+        <input type="range" id="rot" min="-180" max="180" step="1" value="0">
+        <div class="row small"><button class="btn" id="left">Left 90°</button><button class="btn" id="right">Right 90°</button><button class="btn" id="flat">Lay flat</button></div></div>
+      <button class="btn" id="reset">Reset thickness and rotation</button>
+      <details><summary>Fine-tuning</summary><div class="panel">
+        <label class="ctl"><b>Thinnest line <output id="oMin"></output></b><input type="range" id="min" min="0" max="12" step="1" value="2"><small>Keeps narrow stretches from vanishing. Zero is strictly true to scale.</small></label>
+        <label class="ctl" id="nomWrap"><b>Width where banks aren't mapped <output id="oNom"></output></b><input type="range" id="nom" min="2" max="150" step="1" value="15"></label>
+        <label class="ctl"><b>Lakes and bays reach <output id="oReach"></output></b><input type="range" id="reach" min="0" max="100" step="1"><small>How far from the river line to keep open water.</small></label>
+        <label class="chk"><input type="checkbox" id="side" checked> Keep side channels around islands</label>
+      </div></details>
       <label class="ctl"><b>Size of longest side</b><select id="size"><option value="3000">3000 px (10 in at 300 dpi)</option><option value="4500" selected>4500 px (15 in at 300 dpi)</option><option value="6000">6000 px (20 in at 300 dpi)</option><option value="9000">9000 px (30 in at 300 dpi)</option></select></label>
       <div class="row"><button id="png" class="btn main">Download PNG</button><button id="svg" class="btn">Download SVG</button></div>
       <p class="note">The PNG has a transparent background. The SVG is a single outline for cutting machines and print shops.</p>
@@ -445,6 +456,7 @@ function buildShape(route, water) {
 }
 // Decide which water belongs to this section: nearer to the route than to any side river or to the river beyond the ends.
 function trim(S, reach) {
+  S.outKey = null;
   const b = [Infinity, Infinity, -Infinity, -Infinity];
   for (const p of S.walk) { b[0] = Math.min(b[0], p[0]); b[1] = Math.min(b[1], p[1]); b[2] = Math.max(b[2], p[0]); b[3] = Math.max(b[3], p[1]); }
   const w0 = S.polys.reduce((a, g) => [Math.min(a[0], g.b[0]), Math.min(a[1], g.b[1]), Math.max(a[2], g.b[2]), Math.max(a[3], g.b[3])], b);
@@ -485,21 +497,39 @@ function trim(S, reach) {
   S.cell = 1 / s;
   S.size = Math.max(...S.hull.reduce((a, p) => [Math.max(a[0], p[0]), Math.min(a[1], p[0]), Math.max(a[2], p[1]), Math.min(a[3], p[1])], [-Infinity, Infinity, -Infinity, Infinity]).reduce((a, v, i, r) => i % 2 ? [...a, r[i - 1] - v] : a, []));
 }
-const opt = () => ({ colour, thick: +$('thick').value / 1000, min: +$('min').value / 2000, nom: +$('nom').value, rot: +$('rot').value * rad });
-function draw(S, longest, O) {
-  const extra = O.thick * S.size, min = O.min * S.size, co = Math.cos(O.rot), si = Math.sin(O.rot);
-  const pad = extra / 2 + Math.max(min, S.dry.length ? O.nom : 0) / 2 + S.size * .008, b = [Infinity, Infinity, -Infinity, -Infinity];
+const opt = () => ({ colour, thick: .12 * Math.pow($('thick').value / 100, 1.5), min: +$('min').value / 2000, nom: +$('nom').value, rot: +$('rot').value * rad });
+// A canvas that just fits the rotated shape, drawing in metres. toM turns a pixel back into metres.
+function fit(S, longest, rot, pad) {
+  const co = Math.cos(rot), si = Math.sin(rot), b = [Infinity, Infinity, -Infinity, -Infinity];
   for (const p of S.hull) { const x = p[0] * co - p[1] * si, y = p[0] * si + p[1] * co; b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); }
   const bw = b[2] - b[0] + 2 * pad, bh = b[3] - b[1] + 2 * pad, s = longest / Math.max(bw, bh), c = newCanvas(Math.max(1, Math.round(bw * s)), Math.max(1, Math.round(bh * s))), g = c.getContext('2d');
   if (!g) throw new Error('size');
-  g.setTransform(s * co, s * si, -s * si, s * co, (pad - b[0]) * s, (pad - b[1]) * s);
-  g.fillStyle = g.strokeStyle = O.colour; g.lineJoin = 'round';
-  g.lineWidth = extra + .6 / s; // the sliver closes hairline seams where two mapped pieces meet
+  g.setTransform(s * co, s * si, -s * si, s * co, (pad - b[0]) * s, (pad - b[1]) * s); g.lineJoin = 'round';
+  return { c, g, s, toM: p => { const x = p[0] / s - pad + b[0], y = p[1] / s - pad + b[1]; return [x * co + y * si, y * co - x * si]; } };
+}
+const basePad = (S, O) => Math.max(O.min * S.size, S.dry.length ? O.nom : 0) / 2 + S.size * .008;
+function drawTrue(S, longest, O) { // the river as mapped
+  const min = O.min * S.size, f = fit(S, longest, O.rot, basePad(S, O)), { g, s } = f;
+  g.fillStyle = g.strokeStyle = O.colour;
+  g.lineWidth = .6 / s; // the sliver closes hairline seams where two mapped pieces meet
   for (const p of S.polys) { g.fill(p.path, 'evenodd'); g.stroke(p.path); }
-  if (min > 0) { g.lineWidth = min + extra; g.stroke(S.pathLine); }
-  g.lineWidth = Math.max(O.nom, min) + extra; g.stroke(S.pathDry);
+  if (min > 0) { g.lineWidth = min; g.stroke(S.pathLine); }
+  g.lineWidth = Math.max(O.nom, min); g.stroke(S.pathDry);
   g.globalCompositeOperation = 'destination-in'; g.fill(S.region);
-  if (S.scraps.length) { g.globalCompositeOperation = 'destination-out'; const r = S.cell * .7 + extra / 2; for (const p of S.scraps) g.fillRect(p[0] - r, p[1] - r, r * 2, r * 2); }
+  if (S.scraps.length) { g.globalCompositeOperation = 'destination-out'; const r = S.cell * .7; for (const p of S.scraps) g.fillRect(p[0] - r, p[1] - r, r * 2, r * 2); }
+  return f;
+}
+function trace(c) { // outline of a drawn canvas, in its pixels
+  const w = c.width + 2, h = c.height + 2, D = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, A = new Uint8Array(w * h);
+  for (let y = 0; y < h - 2; y++) for (let x = 0; x < w - 2; x++) A[(y + 1) * w + x + 1] = D[(y * (w - 2) + x) * 4 + 3];
+  return contour(A, w, h, 127.5).map(l => simplify([...l, l[0]], .3)).filter(l => l.length > 3).map(l => l.slice(0, -1).map(p => [p[0] - .5, p[1] - .5]));
+}
+function draw(S, longest, O) {
+  if (!O.thick) return drawTrue(S, longest, O).c;
+  const key = [O.min, O.nom].join();
+  if (S.outKey !== key) { const f = drawTrue(S, 4000, { ...O, rot: 0 }); S.outline = toPath(trace(f.c), f.toM); S.outKey = key; }
+  const extra = O.thick * S.size, { c, g } = fit(S, longest, O.rot, basePad(S, O) + extra / 2);
+  g.fillStyle = g.strokeStyle = O.colour; g.lineWidth = extra; g.fill(S.outline, 'evenodd'); g.stroke(S.outline);
   return c;
 }
 
@@ -517,10 +547,8 @@ async function makePng(S, longest, O) {
   return withDpi(blob, 300);
 }
 function makeSvg(S, longest, O) {
-  const c = draw(S, 4000, O), w = c.width + 2, h = c.height + 2, D = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, A = new Uint8Array(w * h);
-  for (let y = 0; y < h - 2; y++) for (let x = 0; x < w - 2; x++) A[(y + 1) * w + x + 1] = D[(y * (w - 2) + x) * 4 + 3];
-  const d = contour(A, w, h, 127.5).map(l => simplify([...l, l[0]], .3)).filter(l => l.length > 3).map(l => 'M' + l.slice(0, -1).map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('L') + 'Z').join('');
-  const inch = longest / 300 / Math.max(w, h);
+  const c = draw(S, 4000, O), w = c.width, h = c.height, inch = longest / 300 / Math.max(w, h);
+  const d = trace(c).map(l => 'M' + l.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('L') + 'Z').join('');
   return new Blob([`<svg xmlns="http://www.w3.org/2000/svg" width="${(w * inch).toFixed(3)}in" height="${(h * inch).toFixed(3)}in" viewBox="0 0 ${w} ${h}"><path fill="${O.colour}" fill-rule="evenodd" d="${d}"/></svg>`], { type: 'image/svg+xml' });
 }
 function save(blob, ext) {
@@ -614,9 +642,9 @@ const reachM = () => 50 * Math.pow(200, $('reach').value / 100); // 50 m to 10 k
 function refresh() {
   if (!shape) return; const S = shape, O = opt(), inches = $('size').value / 300, mm = w => w / S.size * inches * 25.4, f = v => v < 1 ? v.toFixed(2) + ' mm' : v.toFixed(1) + ' mm';
   const c = draw(S, 2600, O), p = $('preview'); p.width = c.width; p.height = c.height; p.getContext('2d').drawImage(c, 0, 0);
-  $('oThick').value = O.thick ? '+' + f(mm(O.thick * S.size)) : 'none'; $('oMin').value = O.min ? f(mm(O.min * S.size)) : 'off'; $('oNom').value = O.nom + ' m'; $('oReach').value = km(reachM()); $('oRot').value = $('rot').value + '°';
+  $('oThick').value = O.thick ? '+' + f(mm(O.thick * S.size)) : 'true width'; $('oMin').value = O.min ? f(mm(O.min * S.size)) : 'off'; $('oNom').value = O.nom + ' m'; $('oReach').value = km(reachM()); if (document.activeElement !== $('rotN')) $('rotN').value = $('rot').value; if (document.activeElement !== $('hex')) $('hex').value = colour.toUpperCase();
   const w = mm(S.width);
-  $('thickNote').textContent = !S.width ? '' : `At this print size the river's true width averages ${f(w)}.` + (w < 1 ? ' That is a very fine line, so stickers and shirts may need some extra.' : '');
+  $('thickNote').textContent = !S.width ? '' : `At this print size the river's true width averages ${f(w)}.` + (w < 1 ? ' That is a very fine line, so stickers and shirts may need some extra.' : ' Slide right to thicken it evenly.');
 }
 const later = () => { clearTimeout(timer); timer = setTimeout(refresh, 30); };
 $('make').onclick = async () => {
@@ -638,6 +666,16 @@ for (const id of ['thick', 'min', 'nom', 'rot', 'size']) $(id).oninput = later;
 function retrim() { trim(shape, reachM()); facts('shapeFacts', [['Length', km(shape.len)], ['Average width with lakes', shape.width ? km(shape.width) : 'Not enough mapped']]); refresh(); }
 $('reach').oninput = () => { $('oReach').value = km(reachM()); clearTimeout(timer); timer = setTimeout(retrim, 200); };
 $('side').onchange = retrim;
+const turn = d => { d = Math.round(d); $('rot').value = ((d + 180) % 360 + 360) % 360 - 180; $('rotN').value = $('rot').value; later(); };
+$('left').onclick = () => turn(+$('rot').value - 90); $('right').onclick = () => turn(+$('rot').value + 90);
+$('rotN').oninput = () => { const v = parseFloat($('rotN').value); if (isFinite(v)) { $('rot').value = ((v + 180) % 360 + 360) % 360 - 180; later(); } };
+$('flat').onclick = () => { // the angle, nearest to upright, that makes the shape shortest
+  let best = 0, low = Infinity;
+  for (let d = -90; d < 90; d++) { const c = Math.cos(d * rad), s = Math.sin(d * rad); let a = Infinity, b = -Infinity; for (const p of shape.hull) { const y = p[0] * s + p[1] * c; if (y < a) a = y; if (y > b) b = y; } if (b - a < low) { low = b - a; best = d; } }
+  turn(best);
+};
+$('reset').onclick = () => { $('thick').value = 0; turn(0); };
+$('hex').oninput = () => { const v = $('hex').value.trim().replace(/^#?/, '#'); if (/^#[0-9a-f]{6}$/i.test(v)) setColour(v.toUpperCase()); };
 const swatches = [['#EA2088', 'Pink'], ['#0F1253', 'Navy'], ['#000000', 'Black'], ['#FFFFFF', 'White']];
 function paintSwatches() {
   $('sw').replaceChildren(...swatches.map(([c, n]) => { const b = document.createElement('button'); b.style.background = c; b.title = n; b.setAttribute('aria-label', n); b.setAttribute('aria-pressed', c === colour); b.onclick = () => setColour(c); return b; }));
