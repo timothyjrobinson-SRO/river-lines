@@ -561,6 +561,18 @@ function measure(S, O) {
       half[i] = Math.log(Math.min(cap, best / 2));
       if (lake[i] >= 0) { lakes[lake[i]].h.push(best / 2 / f.s); half[i] = Math.log(S.med * f.s); }
     }
+    // mouths of side streams along a lakeshore are part of the shore, not river to be widened
+    const first = lake.findIndex(v => v >= 0);
+    if (first >= 0) for (let i = 1; i <= n;) {
+      if (lake[(first + i) % n] >= 0) { i++; continue; }
+      let j = i; while (lake[(first + j) % n] < 0) j++;
+      if (j - i < 40 * S.med * f.s) {
+        let close = 0, all = 0;
+        for (let q = i; q < j; q += 3) { const u = at(loop[(first + q) % n]); all++; if (S.walk.some(v => Math.abs(v[0] - u[0]) < 3 * S.med && Math.abs(v[1] - u[1]) < 3 * S.med)) close++; }
+        if (close < all / 2) { const k = lake[(first + i - 1) % n]; for (let q = i; q < j; q++) { lake[(first + q) % n] = k; half[(first + q) % n] = Math.log(S.med * f.s); } }
+      }
+      i = j;
+    }
     // even out pixel noise along the bank
     const r = Math.min((n - 1) >> 1, Math.max(14, Math.round(S.med * f.s * 3))), out = new Float64Array(n), river = i => lake[i] < 0 ? 1 : 0; let sum = 0, wet = 0;
     for (let j = -r; j <= r; j++) { sum += half[(j + n) % n]; wet += river((j + n) % n); }
@@ -574,7 +586,7 @@ function measure(S, O) {
       if (g !== was) { if (P) P.lineTo(...p); P = groups.get(g) || groups.set(g, new Path2D()).get(g); P.moveTo(...p); was = g; } else P.lineTo(...p);
     }
   }
-  S.lakeEdges = lakes.map(l => ({ path: l.path, half: l.h.sort((a, b) => a - b)[Math.floor(l.h.length * .85)] || 0 }));
+  S.lakeEdges = lakes.map(l => ({ path: l.path, half: l.h.sort((a, b) => a - b)[Math.floor(l.h.length * .98)] || 0 }));
   S.groups = [...groups].map(([g, path]) => [Math.exp(g * .03), path]);
 }
 function draw(S, longest, O) {
