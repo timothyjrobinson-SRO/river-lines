@@ -86,7 +86,7 @@ select{width:100%;min-height:48px;border:1px solid var(--line);border-radius:10p
 .chk{display:flex;gap:10px;align-items:center;min-height:44px;cursor:pointer}.chk input{width:20px;height:20px;accent-color:var(--pink);flex:none}
 .num{width:92px;min-height:40px;border:1px solid var(--line);border-radius:8px;padding:0 10px;font:400 14px 'JetBrains Mono',monospace}
 .inline{display:flex;align-items:center;justify-content:space-between;margin-top:12px}.ctl b{align-items:center}
-.small{gap:8px;margin-top:6px}.small .btn{flex:1;padding:0 8px;min-height:44px;font-size:14px;white-space:nowrap}
+.small{gap:8px;margin-top:6px}.small .btn{flex:1 1 40%;padding:0 8px;min-height:44px;font-size:14px;white-space:nowrap}
 summary{min-height:44px;line-height:44px;font-weight:600;cursor:pointer}details .panel{padding-top:10px}
 .note{font-size:13px}.note a{color:var(--pinkd)}
 .pin{border:3px solid #fff;border-radius:50%;box-shadow:0 2px 8px rgba(15,18,83,.45);background:var(--pink);color:#fff;font:700 14px/26px Lexend,sans-serif;text-align:center}
@@ -148,15 +148,17 @@ summary{min-height:44px;line-height:44px;font-weight:600;cursor:pointer}details 
       <h2 style="margin:0">Edit the line</h2>
       <div><b>Colour</b><div class="sw" id="sw"></div>
         <label class="inline">Colour code <input id="hex" class="num" maxlength="7" spellcheck="false" autocomplete="off"></label></div>
-      <label class="ctl"><b>Thickness <output id="oThick"></output></b><input type="range" id="thick" min="0" max="100" step="1" value="0"><small id="thickNote"></small></label>
+      <div class="ctl"><b><label for="thick">Thickness</label><output id="oThick"></output></b><input type="range" id="thick" min="0" max="100" step="1" value="0"><small id="thickNote"></small>
+        <div class="row small"><button class="btn" id="trueScale">True to scale</button><button class="btn" id="suggest">Suggested</button></div></div>
       <div class="ctl"><b><label for="rot">Rotate</label><span><input id="rotN" class="num" type="number" min="-180" max="180" aria-label="Rotation in degrees"> °</span></b>
         <input type="range" id="rot" min="-180" max="180" step="1" value="0">
-        <div class="row small"><button class="btn" id="left">Left 90°</button><button class="btn" id="right">Right 90°</button><button class="btn" id="flat">Lay flat</button></div></div>
-      <button class="btn" id="reset">Reset thickness and rotation</button>
+        <div class="row small"><button class="btn" id="left">Left 90°</button><button class="btn" id="right">Right 90°</button><button class="btn" id="flat">Lay flat</button><button class="btn" id="upright">North up</button></div></div>
       <details><summary>Fine-tuning</summary><div class="panel">
+        <label class="ctl"><b>Even thickness <output id="oEven"></output></b><input type="range" id="even" min="0" max="40" step="1" value="0"><small>Adds the same amount everywhere, for a smoother, bolder line.</small></label>
         <label class="ctl"><b>Thinnest line <output id="oMin"></output></b><input type="range" id="min" min="0" max="12" step="1" value="2"><small>Keeps narrow stretches from vanishing. Zero is strictly true to scale.</small></label>
         <label class="ctl" id="nomWrap"><b>Width where banks aren't mapped <output id="oNom"></output></b><input type="range" id="nom" min="2" max="150" step="1" value="15"></label>
-        <label class="ctl"><b>Lakes and bays reach <output id="oReach"></output></b><input type="range" id="reach" min="0" max="100" step="1"><small>How far from the river line to keep open water.</small></label>
+        <label class="ctl"><b>Bays and backwaters reach <output id="oReach"></output></b><input type="range" id="reach" min="0" max="100" step="1"><small>How far from the river line to keep water, apart from whole lakes.</small></label>
+        <label class="chk"><input type="checkbox" id="lakes" checked> Show lakes whole</label>
         <label class="chk"><input type="checkbox" id="side" checked> Keep side channels around islands</label>
       </div></details>
       <label class="ctl"><b>Size of longest side</b><select id="size"><option value="3000">3000 px (10 in at 300 dpi)</option><option value="4500" selected>4500 px (15 in at 300 dpi)</option><option value="6000">6000 px (20 in at 300 dpi)</option><option value="9000">9000 px (30 in at 300 dpi)</option></select></label>
@@ -400,7 +402,7 @@ async function loadWater(route) {
   const ways = new Map(route.ways), polys = [];
   for (const el of els) {
     if (el.type === 'way' && el.tags?.waterway && el.tags.waterway !== 'riverbank' && el.tags.natural !== 'water') { if (el.nodes && el.geometry) ways.set(el.id, el); }
-    else { const r = rings(el); if (r.length) polys.push(r); }
+    else { const r = rings(el), t = el.tags || {}; if (r.length) polys.push({ r, lake: !t.waterway && !/river|canal|stream|rapids|ditch|lock|moat|oxbow/.test(t.water || '') && !/river|creek|rivi|ruisseau|brook/i.test(t.name || '') }); }
   }
   return { ways, polys };
 }
@@ -410,10 +412,10 @@ function buildShape(route, water) {
   const o = merc(route.path[0]), xy = p => { const m = merc(p); return [m[0] - o[0], m[1] - o[1]]; };
   const line = route.path.map(xy).filter((p, i, a) => !i || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1]);
   const hit = newCanvas(1, 1).getContext('2d');
-  let polys = water.polys.map(rs => {
+  let polys = water.polys.map(({ r: rs, lake }) => {
     const r = rs.map(g => g.map(xy)), b = [Infinity, Infinity, -Infinity, -Infinity], keys = new Set();
     for (const g of r) for (const p of g) { b[0] = Math.min(b[0], p[0]); b[1] = Math.min(b[1], p[1]); b[2] = Math.max(b[2], p[0]); b[3] = Math.max(b[3], p[1]); keys.add(Math.round(p[0] * 10) + '_' + Math.round(p[1] * 10)); }
-    return { b, keys, path: toPath(r) };
+    return { b, keys, lake, path: toPath(r) };
   });
   const inPoly = (g, p) => p[0] >= g.b[0] && p[0] <= g.b[2] && p[1] >= g.b[1] && p[1] <= g.b[3] && hit.isPointInPath(g.path, p[0], p[1], 'evenodd');
   // walk the route in small steps, noting where real banks are mapped
@@ -426,6 +428,9 @@ function buildShape(route, water) {
   const todo = polys.map((g, i) => g.on ? i : -1).filter(i => i >= 0), seen = new Set(todo);
   while (todo.length) for (const q of polys[todo.pop()].keys) for (const j of owner.get(q)) if (!seen.has(j)) { seen.add(j); todo.push(j); }
   polys = polys.filter((_, i) => seen.has(i));
+  const span = [0, 1].map(i => Math.max(...line.map(p => p[i])) - Math.min(...line.map(p => p[i])));
+  // a lake the route crosses is shown whole, unless it dwarfs the section
+  for (const g of polys) g.whole = g.on && g.lake && Math.max(g.b[2] - g.b[0], g.b[3] - g.b[1]) < .6 * Math.max(...span);
   const inWater = p => polys.some(g => inPoly(g, p));
   const half = (i, cap) => { // half-width of the water at a step on the route
     const a = walk[Math.max(0, i - 3)], b = walk[Math.min(walk.length - 1, i + 3)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / L, ny = (b[0] - a[0]) / L; let best = 0;
@@ -459,8 +464,9 @@ function trim(S, reach) {
   S.outKey = null;
   const b = [Infinity, Infinity, -Infinity, -Infinity];
   for (const p of S.walk) { b[0] = Math.min(b[0], p[0]); b[1] = Math.min(b[1], p[1]); b[2] = Math.max(b[2], p[0]); b[3] = Math.max(b[3], p[1]); }
+  const L0 = $('lakes').checked ? S.polys.filter(g => g.whole) : []; S.lakes = L0;
   const w0 = S.polys.reduce((a, g) => [Math.min(a[0], g.b[0]), Math.min(a[1], g.b[1]), Math.max(a[2], g.b[2]), Math.max(a[3], g.b[3])], b);
-  const m = Math.max(60, S.len * .01), X0 = Math.max(b[0] - reach, w0[0]) - m, Y0 = Math.max(b[1] - reach, w0[1]) - m, X1 = Math.min(b[2] + reach, w0[2]) + m, Y1 = Math.min(b[3] + reach, w0[3]) + m;
+  const m = Math.max(60, S.len * .01), X0 = Math.min(Math.max(b[0] - reach, w0[0]), ...L0.map(g => g.b[0])) - m, Y0 = Math.min(Math.max(b[1] - reach, w0[1]), ...L0.map(g => g.b[1])) - m, X1 = Math.max(Math.min(b[2] + reach, w0[2]), ...L0.map(g => g.b[2])) + m, Y1 = Math.max(Math.min(b[3] + reach, w0[3]), ...L0.map(g => g.b[3])) + m;
   const s = 1700 / Math.max(X1 - X0, Y1 - Y0), w = Math.ceil((X1 - X0) * s) + 4, h = Math.ceil((Y1 - Y0) * s) + 4;
   const to = p => [(p[0] - X0) * s + 2, (p[1] - Y0) * s + 2], back = p => [(p[0] - 2) / s + X0, (p[1] - 2) / s + Y0];
   const seedMap = pts => { const a = new Int32Array(w * h).fill(-1); pts.forEach((p, i) => { const x = Math.round(p[0]), y = Math.round(p[1]); if (x >= 0 && y >= 0 && x < w && y < h) a[y * w + x] = i; }); return a; };
@@ -486,7 +492,7 @@ function trim(S, reach) {
   const c = newCanvas(w, h), g = c.getContext('2d', { willReadFrequently: true });
   const T = () => g.setTransform(s, 0, 0, s, 2 - X0 * s, 2 - Y0 * s);
   T(); for (const p of S.polys) g.fill(p.path, 'evenodd');
-  g.globalCompositeOperation = 'destination-in'; g.fill(S.region); g.globalCompositeOperation = 'source-over';
+  g.globalCompositeOperation = 'destination-in'; g.fill(S.region); g.globalCompositeOperation = 'source-over'; for (const p of S.lakes) g.fill(p.path, 'evenodd');
   let A = g.getImageData(0, 0, w, h).data, sum = 0; for (let i = 3; i < A.length; i += 4) sum += A[i];
   S.width = S.mappedShare > .9 ? sum / 255 / (s * s) / (S.len * S.mappedShare) : 0;
   g.lineWidth = 2 / s; g.stroke(S.pathLine); A = g.getImageData(0, 0, w, h).data;
@@ -497,19 +503,20 @@ function trim(S, reach) {
   S.cell = 1 / s;
   S.size = Math.max(...S.hull.reduce((a, p) => [Math.max(a[0], p[0]), Math.min(a[1], p[0]), Math.max(a[2], p[1]), Math.min(a[3], p[1])], [-Infinity, Infinity, -Infinity, Infinity]).reduce((a, v, i, r) => i % 2 ? [...a, r[i - 1] - v] : a, []));
 }
-const opt = () => ({ colour, thick: .12 * Math.pow($('thick').value / 100, 1.5), min: +$('min').value / 2000, nom: +$('nom').value, rot: +$('rot').value * rad });
-// A canvas that just fits the rotated shape, drawing in metres. toM turns a pixel back into metres.
-function fit(S, longest, rot, pad) {
+const factor = () => Math.round(Math.pow(30, $('thick').value / 100) * 10) / 10; // 1 to 30 times the real width
+const opt = () => ({ colour, k: factor(), even: +$('even').value / 1000, min: +$('min').value / 2000, nom: +$('nom').value, rot: +$('rot').value * rad });
+// A canvas that just fits the rotated shape, drawing in metres. pts are [x, y, room needed around it]. toM turns a pixel back into metres.
+function fit(pts, longest, rot, pad, room = () => 0) {
   const co = Math.cos(rot), si = Math.sin(rot), b = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const p of S.hull) { const x = p[0] * co - p[1] * si, y = p[0] * si + p[1] * co; b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); }
+  for (const p of pts) { const x = p[0] * co - p[1] * si, y = p[0] * si + p[1] * co, e = room(p); b[0] = Math.min(b[0], x - e); b[1] = Math.min(b[1], y - e); b[2] = Math.max(b[2], x + e); b[3] = Math.max(b[3], y + e); }
   const bw = b[2] - b[0] + 2 * pad, bh = b[3] - b[1] + 2 * pad, s = longest / Math.max(bw, bh), c = newCanvas(Math.max(1, Math.round(bw * s)), Math.max(1, Math.round(bh * s))), g = c.getContext('2d');
   if (!g) throw new Error('size');
-  g.setTransform(s * co, s * si, -s * si, s * co, (pad - b[0]) * s, (pad - b[1]) * s); g.lineJoin = 'round';
+  g.setTransform(s * co, s * si, -s * si, s * co, (pad - b[0]) * s, (pad - b[1]) * s); g.lineJoin = g.lineCap = 'round';
   return { c, g, s, toM: p => { const x = p[0] / s - pad + b[0], y = p[1] / s - pad + b[1]; return [x * co + y * si, y * co - x * si]; } };
 }
 const basePad = (S, O) => Math.max(O.min * S.size, S.dry.length ? O.nom : 0) / 2 + S.size * .008;
 function drawTrue(S, longest, O) { // the river as mapped
-  const min = O.min * S.size, f = fit(S, longest, O.rot, basePad(S, O)), { g, s } = f;
+  const min = O.min * S.size, f = fit(S.hull, longest, O.rot, basePad(S, O)), { g, s } = f;
   g.fillStyle = g.strokeStyle = O.colour;
   g.lineWidth = .6 / s; // the sliver closes hairline seams where two mapped pieces meet
   for (const p of S.polys) { g.fill(p.path, 'evenodd'); g.stroke(p.path); }
@@ -517,21 +524,66 @@ function drawTrue(S, longest, O) { // the river as mapped
   g.lineWidth = Math.max(O.nom, min); g.stroke(S.pathDry);
   g.globalCompositeOperation = 'destination-in'; g.fill(S.region);
   if (S.scraps.length) { g.globalCompositeOperation = 'destination-out'; const r = S.cell * .7; for (const p of S.scraps) g.fillRect(p[0] - r, p[1] - r, r * 2, r * 2); }
+  g.globalCompositeOperation = 'source-over'; for (const p of S.lakes) g.fill(p.path, 'evenodd');
   return f;
 }
-function trace(c) { // outline of a drawn canvas, in its pixels
+function alphaOf(c) { // coverage, with a one-pixel empty border
   const w = c.width + 2, h = c.height + 2, D = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, A = new Uint8Array(w * h);
   for (let y = 0; y < h - 2; y++) for (let x = 0; x < w - 2; x++) A[(y + 1) * w + x + 1] = D[(y * (w - 2) + x) * 4 + 3];
-  return contour(A, w, h, 127.5).map(l => simplify([...l, l[0]], .3)).filter(l => l.length > 3).map(l => l.slice(0, -1).map(p => [p[0] - .5, p[1] - .5]));
+  return { A, w, h };
+}
+const trace = c => { const { A, w, h } = alphaOf(c); return contour(A, w, h, 127.5).map(l => simplify([...l, l[0]], .3)).filter(l => l.length > 3).map(l => l.slice(0, -1).map(p => [p[0] - .5, p[1] - .5])); };
+// Measure the water's half-width at every point along its banks. Banks are later pushed out in proportion, so narrows stay narrow and wide water stays wide.
+function measure(S, O) {
+  const f = drawTrue(S, 4000, { ...O, rot: 0, min: .0004 }), { A, w, h } = alphaOf(f.c), cap = 25 * S.med * f.s, reach = 2 * cap + 1, at = p => f.toM([p[0] - .5, p[1] - .5]);
+  const cover = (x, y) => { const i = x | 0, j = y | 0; if (i < 0 || j < 0 || i >= w - 1 || j >= h - 1) return 0; const u = x - i, v = y - j, k = j * w + i; return (A[k] * (1 - u) + A[k + 1] * u) * (1 - v) + (A[k + w] * (1 - u) + A[k + w + 1] * u) * v; };
+  const rays = [-.7, -.35, 0, .35, .7].map(t => [Math.cos(t), Math.sin(t)]), groups = new Map();
+  const lakes = S.polys.filter(g => g.on && g.lake).map(g => ({ g, h: [], path: new Path2D() })), hit = newCanvas(1, 1).getContext('2d');
+  S.outline = new Path2D(); S.edge = [];
+  for (const loop of contour(A, w, h, 127.5)) {
+    const n = loop.length; if (n < 6) continue;
+    const half = new Float64Array(n), lake = new Int16Array(n);
+    for (let i = 0; i < n; i++) {
+      const p = loop[i], a = loop[(i + n - 3) % n], b = loop[(i + 3) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; let nx = -(b[1] - a[1]) / L, ny = (b[0] - a[0]) / L;
+      if (cover(p[0] + nx * .8, p[1] + ny * .8) < cover(p[0] - nx * .8, p[1] - ny * .8)) { nx = -nx; ny = -ny; }
+      if (i % 4) lake[i] = lake[i - 1];
+      else { const q = at([p[0] + nx * 1.5, p[1] + ny * 1.5]); lake[i] = lakes.findIndex(({ g: k }) => q[0] >= k.b[0] && q[0] <= k.b[2] && q[1] >= k.b[1] && q[1] <= k.b[3] && hit.isPointInPath(k.path, q[0], q[1], 'evenodd')); }
+      let best = reach;
+      for (const [c, q] of rays) { const dx = nx * c - ny * q, dy = nx * q + ny * c; let d = .8; while (d < best && cover(p[0] + dx * d, p[1] + dy * d) > 127) d += .4; if (d < best) best = d; }
+      half[i] = Math.log(Math.min(cap, best / 2));
+      if (lake[i] >= 0) { lakes[lake[i]].h.push(best / 2 / f.s); half[i] = Math.log(S.med * f.s); }
+    }
+    // even out pixel noise along the bank
+    const r = Math.min((n - 1) >> 1, Math.max(14, Math.round(S.med * f.s * 3))), out = new Float64Array(n), river = i => lake[i] < 0 ? 1 : 0; let sum = 0, wet = 0;
+    for (let j = -r; j <= r; j++) { sum += half[(j + n) % n]; wet += river((j + n) % n); }
+    for (let i = 0; i < n; i++) { out[i] = Math.exp(sum / (2 * r + 1)) * Math.max(.02, wet / (2 * r + 1)); wet += river((i + r + 1) % n) - river((i - r + n) % n); sum += half[(i + r + 1) % n] - half[(i - r + n) % n]; }
+    const m = loop.map(at); m.forEach((p, i) => i ? S.outline.lineTo(...p) : S.outline.moveTo(...p)); S.outline.closePath();
+    let was = null, P, from = -1;
+    for (let i = 0; i <= n; i++) { const k = lake[i % n]; if (k >= 0) from === k ? lakes[k].path.lineTo(...m[i % n]) : lakes[k].path.moveTo(...m[i % n]); from = k; }
+    for (let i = 0; i <= n; i++) {
+      const p = m[i % n], g = Math.round(Math.log(out[i % n] / f.s) / .03);
+      if (i % 4 === 0) S.edge.push([p[0], p[1], out[i % n] / f.s, lake[i % n]]);
+      if (g !== was) { if (P) P.lineTo(...p); P = groups.get(g) || groups.set(g, new Path2D()).get(g); P.moveTo(...p); was = g; } else P.lineTo(...p);
+    }
+  }
+  S.lakeEdges = lakes.map(l => ({ path: l.path, half: l.h.sort((a, b) => a - b)[Math.floor(l.h.length * .85)] || 0 }));
+  S.groups = [...groups].map(([g, path]) => [Math.exp(g * .03), path]);
 }
 function draw(S, longest, O) {
-  if (!O.thick) return drawTrue(S, longest, O).c;
-  const key = [O.min, O.nom].join();
-  if (S.outKey !== key) { const f = drawTrue(S, 4000, { ...O, rot: 0 }); S.outline = toPath(trace(f.c), f.toM); S.outKey = key; }
-  const extra = O.thick * S.size, { c, g } = fit(S, longest, O.rot, basePad(S, O) + extra / 2);
-  g.fillStyle = g.strokeStyle = O.colour; g.lineWidth = extra; g.fill(S.outline, 'evenodd'); g.stroke(S.outline);
+  if (O.k === 1 && !O.even) return drawTrue(S, longest, O).c;
+  if (S.outKey !== O.nom) { measure(S, O); S.outKey = O.nom; }
+  const boost = h => (O.k - 1) * h * Math.exp(-h / (6 * S.med)); // fades out on open water, so lakes keep their real shoreline
+  // a lake is only widened if the boosted river would otherwise swallow it
+  const swell = l => l ? Math.min((O.k - 1) * l.half, Math.max(0, O.k * S.med * 1.15 - l.half)) : 0;
+  const even = O.even * S.size, min = O.min * S.size, { c, g } = fit(S.edge, longest, O.rot, S.size * .008 + min / 2, p => Math.max(boost(p[2]), swell(S.lakeEdges[p[3]])) + even / 2);
+  g.fillStyle = g.strokeStyle = O.colour; g.fill(S.outline, 'evenodd');
+  for (const [half, path] of S.groups) { g.lineWidth = 2 * boost(half) + even; g.stroke(path); }
+  for (const l of S.lakeEdges) { const d = swell(l); if (d) { g.lineWidth = 2 * d + even; g.stroke(l.path); } }
+  if (min) { g.lineWidth = min; g.stroke(S.pathLine); }
   return c;
 }
+const suggested = S => Math.max(1, Math.min(30, .007 * S.size / (2 * S.med))); // under 1% of the picture for a typical stretch
+const setFactor = k => { $('thick').value = Math.round(100 * Math.log(k) / Math.log(30)); };
 
 /* ---------- files ---------- */
 async function withDpi(blob, dpi) { // write the print resolution into the PNG
@@ -642,9 +694,9 @@ const reachM = () => 50 * Math.pow(200, $('reach').value / 100); // 50 m to 10 k
 function refresh() {
   if (!shape) return; const S = shape, O = opt(), inches = $('size').value / 300, mm = w => w / S.size * inches * 25.4, f = v => v < 1 ? v.toFixed(2) + ' mm' : v.toFixed(1) + ' mm';
   const c = draw(S, 2600, O), p = $('preview'); p.width = c.width; p.height = c.height; p.getContext('2d').drawImage(c, 0, 0);
-  $('oThick').value = O.thick ? '+' + f(mm(O.thick * S.size)) : 'true width'; $('oMin').value = O.min ? f(mm(O.min * S.size)) : 'off'; $('oNom').value = O.nom + ' m'; $('oReach').value = km(reachM()); if (document.activeElement !== $('rotN')) $('rotN').value = $('rot').value; if (document.activeElement !== $('hex')) $('hex').value = colour.toUpperCase();
-  const w = mm(S.width);
-  $('thickNote').textContent = !S.width ? '' : `At this print size the river's true width averages ${f(w)}.` + (w < 1 ? ' That is a very fine line, so stickers and shirts may need some extra.' : ' Slide right to thicken it evenly.');
+  $('oThick').value = O.k === 1 ? 'true width' : O.k + '× real width'; $('oEven').value = O.even ? '+' + f(mm(O.even * S.size)) : 'none'; $('oMin').value = O.min ? f(mm(O.min * S.size)) : 'off'; $('oNom').value = O.nom + ' m'; $('oReach').value = km(reachM()); if (document.activeElement !== $('rotN')) $('rotN').value = $('rot').value; if (document.activeElement !== $('hex')) $('hex').value = colour.toUpperCase();
+  const t = mm(S.med * 2);
+  $('thickNote').textContent = `Narrows stay narrow and wide stretches stay wide. Larger lakes keep their real outline. True to scale, a typical stretch would print ${f(t)} wide.`;
 }
 const later = () => { clearTimeout(timer); timer = setTimeout(refresh, 30); };
 $('make').onclick = async () => {
@@ -652,9 +704,9 @@ $('make').onclick = async () => {
   try {
     const r = route, water = await loadWater(r); if (me !== job) return;
     await busy('Tracing the shape');
-    const S = buildShape(r, water); $('reach').value = Math.round(100 * Math.log(S.reach0 / 50) / Math.log(200)); $('rot').value = 0; trim(S, reachM()); shape = S;
+    const S = buildShape(r, water); $('reach').value = Math.round(100 * Math.log(S.reach0 / 50) / Math.log(200)); $('rot').value = 0; trim(S, reachM()); setFactor(suggested(S)); shape = S;
     $('name').textContent = S.name; const pc = Math.round(S.mappedShare * 100);
-    $('mapped').textContent = pc >= 99 ? 'Both banks are mapped the whole way, so the width is real.' : pc < 2 ? 'The banks aren\'t mapped here, only the river\'s course. The width is an estimate you can set below.' : `Real banks for ${pc}% of this section. The rest follows the river's course at an estimated width.`;
+    $('mapped').textContent = pc >= 99 ? 'Both banks are mapped the whole way, so the shape is real.' : pc < 2 ? 'The banks aren\'t mapped here, only the river\'s course. The width is an estimate you can set below.' : `Real banks for ${pc}% of this section. The rest follows the river's course at an estimated width.`;
     $('nomWrap').hidden = pc >= 99;
     facts('shapeFacts', [['Length', km(S.len)], ['Average width with lakes', S.width ? km(S.width) : 'Not enough mapped']]);
     $('tabShape').disabled = false; busy(''); show('shape');
@@ -662,10 +714,10 @@ $('make').onclick = async () => {
   } catch (e) { console.error(e); say(e.message, true); }
   if (me === job) busy('');
 };
-for (const id of ['thick', 'min', 'nom', 'rot', 'size']) $(id).oninput = later;
+for (const id of ['thick', 'even', 'min', 'nom', 'rot', 'size']) $(id).oninput = later;
 function retrim() { trim(shape, reachM()); facts('shapeFacts', [['Length', km(shape.len)], ['Average width with lakes', shape.width ? km(shape.width) : 'Not enough mapped']]); refresh(); }
 $('reach').oninput = () => { $('oReach').value = km(reachM()); clearTimeout(timer); timer = setTimeout(retrim, 200); };
-$('side').onchange = retrim;
+$('side').onchange = $('lakes').onchange = retrim;
 const turn = d => { d = Math.round(d); $('rot').value = ((d + 180) % 360 + 360) % 360 - 180; $('rotN').value = $('rot').value; later(); };
 $('left').onclick = () => turn(+$('rot').value - 90); $('right').onclick = () => turn(+$('rot').value + 90);
 $('rotN').oninput = () => { const v = parseFloat($('rotN').value); if (isFinite(v)) { $('rot').value = ((v + 180) % 360 + 360) % 360 - 180; later(); } };
@@ -674,7 +726,7 @@ $('flat').onclick = () => { // the angle, nearest to upright, that makes the sha
   for (let d = -90; d < 90; d++) { const c = Math.cos(d * rad), s = Math.sin(d * rad); let a = Infinity, b = -Infinity; for (const p of shape.hull) { const y = p[0] * s + p[1] * c; if (y < a) a = y; if (y > b) b = y; } if (b - a < low) { low = b - a; best = d; } }
   turn(best);
 };
-$('reset').onclick = () => { $('thick').value = 0; turn(0); };
+$('upright').onclick = () => turn(0); $('trueScale').onclick = () => { setFactor(1); later(); }; $('suggest').onclick = () => { setFactor(suggested(shape)); later(); };
 $('hex').oninput = () => { const v = $('hex').value.trim().replace(/^#?/, '#'); if (/^#[0-9a-f]{6}$/i.test(v)) setColour(v.toUpperCase()); };
 const swatches = [['#EA2088', 'Pink'], ['#0F1253', 'Navy'], ['#000000', 'Black'], ['#FFFFFF', 'White']];
 function paintSwatches() {
